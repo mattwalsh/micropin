@@ -618,10 +618,10 @@ o0368:  CALL SET_ATH_BIT_OF_HL
         DAD H
         LXI D, REFLEX_DISPATCH_TABLE
         DAD D
-        MOV A,M
-        INX H
-        MOV H,M
-        MOV L,A
+; Undocumented 8085 LHLX loads the little-endian word at DE into HL.  DE is
+; dead at this computed branch, saving two bytes and ten T-states here.
+        XCHG
+        LHLX
         PCHL
 ; Input: A=switch bit number.  Clear its software latch, restore the outer
 ; interrupt context, and return from the handler.
@@ -659,10 +659,8 @@ o03a8:  CALL SET_ATH_BIT_OF_HL
         DAD H
         LXI D, CABINET_DISPATCH_TABLE
         DAD D
-        MOV A,M
-        INX H
-        MOV H,M
-        MOV L,A
+        XCHG
+        LHLX
         PCHL
 REFLEX_DISPATCH_TABLE:
         DW LOWER_LEFT_BUMPER_HANDLER       ; port 1 bit 0
@@ -752,14 +750,10 @@ c0427:  MVI D, #00 ;o0406,o041f
         XCHG
         DAD H
         DAD D
-        MOV C,M
-        INX H
-        MOV H,M
-        MOV L,C
-        LXI D, #0005
         XCHG
-        DAD D
-        XCHG
+        LHLX
+; Undocumented LDHI forms DE=HL+signed-immediate without disturbing HL.
+        LDHI #05
         RET
 
 ; unreachable or data or computed call?
@@ -991,10 +985,8 @@ o060a:  CALL SAVE_BDPSW
         MOV E,A
         LXI H, TIMER_EXPIRATION_TABLE
         DAD D
-        MOV A,M
-        INX H
-        MOV H,M
-        MOV L,A
+        XCHG
+        LHLX
         PCHL
 END_MAIN_LOOP:
         CALL RESTORE_BDPSW ;o02d4,o0566,o0581,o059f,o05aa,o05b5,o05d6,o071e,o0729,o07e8,o07f0,o07fb,o0803,o0883,o088e,o08a1,o08c8,o08da,o08f1,o0906,o0940,o094b,o095e,o0a6d,o0a90,o0aa9,o0abb,o0ae9,o0b4f,o0ba7,o0bb7,o0cc1,o0cf6,o0d26,o0de9,o121f,o123e,o1252,o125e,o14f7,o152b,o18e7,o1911,o1a37,o1a6e,o1a87,o1ad4,o1aec,jo1ba5,o1d73
@@ -1219,20 +1211,16 @@ o079f:  CALL SET_ATH_BIT_OF_HL
         OUT COIL_7
         LXI H, REFLEX_SOUND_TABLE
         DAD D
-        MOV B,M
-        INX H
-        MOV H,M
-        MOV L,B
         PUSH D
+        XCHG
+        LHLX
 ; computed sound?
 o07bc:  CALL PLAY_SOUND
         POP D
         LXI H, REFLEX_SCORE_TABLE
         DAD D
-        MOV B,M
-        INX H
-        MOV H,M
-        MOV L,B
+        XCHG
+        LHLX
 o07c8:  CALL ADD_BONUS_HL
 o07cb:  JMP RESTORE_INTERRUPT_CONTEXT_AND_RETURN
 COIL_PULSE_TIMER_EXPIRED:
@@ -1531,10 +1519,8 @@ TIMER_04_EXPIRED:
         MVI D, #00
         MOV E,A
         DAD D
-        MOV A,M
-        INX H
-        MOV H,M
-        MOV L,A
+        XCHG
+        LHLX
 o0a39:  CALL ADD_BONUS
         LXI H, UNKNOWN_MUSIC
 o0a3f:  CALL PLAY_SOUND
@@ -1800,8 +1786,8 @@ o0c6a:  JZ j0c77
 j0c77:  MOV M,B ;o0c4b,o0c5b,o0c6a
         MVI D, #00
         PUSH D
-        LXI D, #0020
-        DAD D
+        LDHI #20
+        XCHG
         MOV M,B
         MOV A,C
         RLC
@@ -2226,9 +2212,8 @@ o0f7d:  CALL COPY_FROM_HL_TO_DE
 o0f85:  CALL WRITE_TO_RAM
         POP D
         PUSH D
-        LXI H, #0020
-        DAD D
         XCHG
+        LDHI #20
         MVI A, #06
 o0f91:  CALL COPY_FROM_HL_TO_DE
         POP D
@@ -2936,10 +2921,8 @@ o1406:  CALL SAVE_BDPSW
         DAD H
         LXI D, PLAYFIELD_SWITCH_DISPATCH_TABLE
         DAD D
-        MOV A,M
-        INX H
-        MOV H,M
-        MOV L,A
+        XCHG
+        LHLX
         PCHL
 ; Playfield handlers entered through PCHL return here.  Restore their nested
 ; context, then continue scanning the remaining DMA comparison bytes.
@@ -4365,6 +4348,36 @@ ADD_PULL_IN_MASK:
         ORA B
         MOV B,A
         RET
+
+; The undocumented-instruction substitutions above compact the relocatable
+; stock program by 23 bytes.  Keep the CPU image's fixed $2000 RAM boundary
+; by collecting those bytes here, at the end of ROM 4, instead of leaving
+; scattered holes at each call site.  This block is available for new code.
+RECLAIMED_ROM4_SPACE:
+        NOP ; 01
+        NOP ; 02
+        NOP ; 03
+        NOP ; 04
+        NOP ; 05
+        NOP ; 06
+        NOP ; 07
+        NOP ; 08
+        NOP ; 09
+        NOP ; 10
+        NOP ; 11
+        NOP ; 12
+        NOP ; 13
+        NOP ; 14
+        NOP ; 15
+        NOP ; 16
+        NOP ; 17
+        NOP ; 18
+        NOP ; 19
+        NOP ; 20
+        NOP ; 21
+        NOP ; 22
+        NOP ; 23
+RECLAIMED_ROM4_SPACE_END:
 
         NOP
         NOP

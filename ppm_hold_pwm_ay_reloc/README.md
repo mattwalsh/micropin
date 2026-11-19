@@ -49,6 +49,42 @@ relocated rollover: PASS score=00>00 rollovers=ff>fe
 The rollover bitmap transition is the direct proof: it is performed by the
 handler that moved to `$2ff9`.
 
+## Undocumented 8085 compaction
+
+The relocatable source also uses two real 8085 instructions that Intel left
+out of its published programming manual but the CPU implements:
+
+- `LHLX` replaces eight little-endian ROM pointer loads used by computed
+  dispatch and data tables.
+- `LDHI` replaces three constant-offset address calculations.
+
+These exact-equivalence substitutions reclaim 23 bytes and shorten the hot
+paths.  The savings are collected in the labeled `RECLAIMED_ROM4_SPACE`
+block at `$1fe5-$1ffb`, immediately before the fixed `$2000` RAM boundary.
+Code and tables
+between the optimized sites and that boundary therefore genuinely relocate;
+the block is not a collection of holes left at the old addresses.
+
+Legacy labels such as `o0781` retain their original-address names as
+provenance; after compaction, their assembled addresses may differ.
+
+Run the broader opcode regression from `upstream/mame` with:
+
+```sh
+./micropindev \
+  -rompath ./roms -window -skip_gameinfo -sound none -nothrottle \
+  -seconds_to_run 26 -autoboot_delay 0 \
+  -autoboot_script ../../ppm_hold_pwm_ay_reloc/mame_undocumented_opcode_smoke.lua \
+  pencup2c
+```
+
+It exercises cabinet, reflex, timer, and playfield dispatch plus the compacted
+reflex and cup table helpers.  The expected final line begins:
+
+```text
+undocumented-opcode smoke: PASS
+```
+
 See [DISPATCH_TABLES.md](DISPATCH_TABLES.md) for the computed-index contracts,
 the 26-slot software timer map, and the port/DMA table mappings.
 
