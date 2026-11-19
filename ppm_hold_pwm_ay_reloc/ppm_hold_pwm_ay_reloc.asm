@@ -1264,35 +1264,21 @@ REFLEX_COIL_STATE_TABLE:
         DB #c4
         DB #21
 REFLEX_SOUND_TABLE:
-        DB #ad
-        DB #12
-        DB #b0
-        DB #12
-        DB #b3
-        DB #12
-        DB #b6
-        DB #12
-        DB #b9
-        DB #12
-        DB #bc
-        DB #12
-        DB #bf
-        DB #12
+        DW BUMPER_25_MUSIC_2
+        DW BUMPER_50_MUSIC
+        DW BUMPER_100_MUSIC
+        DW BUMPER_10_MUSIC
+        DW LEFT_SLING_TONE
+        DW RIGHT_SLING_TONE
+        DW SILENCE_END_LOOP_MUSIC
 REFLEX_SCORE_TABLE:
-        DB #55
-        DB #11
-        DB #59
-        DB #11
-        DB #5d
-        DB #11
-        DB #51
-        DB #11
-        DB #4d
-        DB #11
-        DB #4d
-        DB #11
-        DB #49
-        DB #11
+        DW SCORE_25
+        DW SCORE_50
+        DW SCORE_100
+        DW SCORE_10
+        DW SCORE_1
+        DW SCORE_1
+        DW SCORE_0
 ; left flipper fire
 LEFT_FLIPPER_HANDLER:
         LDA $21c3
@@ -2596,12 +2582,15 @@ BUMPER_25_MUSIC_2:
         DB #ca
         DB #08
         DB #ff
+BUMPER_50_MUSIC:
         DB #aa
         DB #08
         DB #ff
+BUMPER_100_MUSIC:
         DB #87
         DB #08
         DB #ff
+BUMPER_10_MUSIC:
         DB #65
         DB #08
         DB #ff

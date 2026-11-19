@@ -58,7 +58,10 @@ emu.register_frame_done(function()
 		local final_bonus = bonus_signature()
 		local final_a = program:read_u8(0x21cd)
 		local final_b = program:read_u8(0x21d2)
-		local bumper_ok = bumper_score ~= initial_score
+		-- The PF 0x02 test contact is the stock 25-point bumper.  Checking the
+		-- exact packed score catches stale raw ROM pointers in REFLEX_SCORE_TABLE.
+		local bumper_ok = initial_score == "00000000000000"
+			and bumper_score == "25000000000000"
 		local cup_ok = final_a == (cup_lamps_a & 0xef)
 			and final_b == (cup_lamps_b & 0xef)
 		local bonus_ok = final_bonus ~= initial_bonus
