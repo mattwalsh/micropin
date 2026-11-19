@@ -684,8 +684,7 @@ SET_ATH_BIT_OF_HL:
         PUSH B ;o0368,o03a8,o0410,o052e,o06cb,o079f,o09c0,o09cf,o09f6,o0aa1,o0af2,o0b55,o0c98,o0c9e,o0d52,jo1078,jo10ad,o11f8,o1213,o1283,o13c1,o13fb,o1499,o1568,o15c4,o1657,o170a,jo1738,jo174e,o184b,o1853,o19a3,o19dc,jo1a98,o1aab,o1b6c,o1c42,o1c7e,o1d1f,o1d56,o1d79,o1d7d,o1d94
         MOV B,A
 o03d8:  CALL LSHIFT_A
-        MOV C,M
-        ORA C
+        ORA M
         MOV M,A
 o03de:  JMP j03f6
 CLEAR_ATH_BIT_OF_HL:
@@ -693,29 +692,30 @@ CLEAR_ATH_BIT_OF_HL:
         MOV B,A
 o03e3:  CALL LSHIFT_A
         CMA
-        MOV C,A
-        MOV A,M
-        ANA C
+        ANA M
         MOV M,A
 o03eb:  JMP j03f6
 CHECK_ATH_BIT_OF_HL:
         PUSH B ;o0218,o0221,o0281,o0354,o03a2,o0409,o05b2,o06b9,o0710,o07f8,o084c,o0862,o0875,o0880,o091e,o0932,o093d,o09c5,o09e1,o0a0b,o0a47,o0a55,o0b13,o0b49,o0bec,o0cd6,o0f49,o0f50,o0f57,o0faa,o1071,o10a6,o120b,o1227,o127f,o13d9,o13f5,o149e,o14a8,o153b,o1546,o1557,o1562,o158d,o15be,o15db,o15e3,o1600,o1642,o164a,o16fa,o1702,o17f7,o180d,o186d,jo1949,o195c,o19c4,o1c78,o1cd3,o1d88,o1d9f
         MOV B,A
 o03f0:  CALL LSHIFT_A
-        MOV C,A
-        MOV A,M
-        ANA C
+        ANA M
 j03f6:  MOV A,B ;o03de,o03eb
         POP B
         RET
 
+; Input: A=bit number 0..7.  Output: A=1<<bit.  Preserve HL so the three
+; callers above can operate directly on M.  BIT_MASK_TABLE is deliberately
+; pinned to $1ff8: adding 0..7 to its low byte can never cross a page.
+BIT_MASK_FROM_INDEX:
 LSHIFT_A:
-        MOV C,A ;o03d8,o03e3,o03f0
-        MVI A, #01
-j03fc:  DCR C ;o03ff
-        RM
-        ADD A
-o03ff:  JMP j03fc
+        PUSH H ;o03d8,o03e3,o03f0
+        LXI H, BIT_MASK_TABLE
+        ADD L
+        MOV L,A
+        MOV A,M
+        POP H
+        RET
 ; Rotate the selected cup-lamp state to the next of five positions.  If the
 ; source bit is lit it is copied into the corresponding destination page bit;
 ; the old position is then cleared.
@@ -4349,10 +4349,10 @@ ADD_PULL_IN_MASK:
         MOV B,A
         RET
 
-; The undocumented-instruction substitutions above compact the relocatable
-; stock program by 23 bytes.  Keep the CPU image's fixed $2000 RAM boundary
-; by collecting those bytes here, at the end of ROM 4, instead of leaving
-; scattered holes at each call site.  This block is available for new code.
+; Compact code above is collected here rather than left as scattered holes.
+; The bit-mask rewrite adds one more usable byte, for 24 total, while the
+; table occupies the four old filler bytes plus four bytes of its own savings.
+; Keep this block and BIT_MASK_TABLE against the fixed $2000 RAM boundary.
 RECLAIMED_ROM4_SPACE:
         NOP ; 01
         NOP ; 02
@@ -4377,12 +4377,10 @@ RECLAIMED_ROM4_SPACE:
         NOP ; 21
         NOP ; 22
         NOP ; 23
+        NOP ; 24
 RECLAIMED_ROM4_SPACE_END:
-
-        NOP
-        NOP
-        MOV H,B
-        SUB D
+BIT_MASK_TABLE:
+        DB #01, #02, #04, #08, #10, #20, #40, #80
         NOP
         NOP
         NOP

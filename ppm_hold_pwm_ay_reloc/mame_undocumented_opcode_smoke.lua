@@ -13,10 +13,11 @@ local cup_1 = cups:field(0x01)
 local program = manager.machine.devices[":v2cpu"].spaces["program"]
 
 local function score_signature()
-	return string.format("%02x%02x%02x",
-		program:read_u8(0x2363),
-		program:read_u8(0x2386),
-		program:read_u8(0x23a6))
+	local bytes = {}
+	for address = 0x2363, 0x2369 do
+		bytes[#bytes + 1] = string.format("%02x", program:read_u8(address))
+	end
+	return table.concat(bytes)
 end
 
 local function bonus_signature()

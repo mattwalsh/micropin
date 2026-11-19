@@ -58,15 +58,22 @@ out of its published programming manual but the CPU implements:
   dispatch and data tables.
 - `LDHI` replaces three constant-offset address calculations.
 
-These exact-equivalence substitutions reclaim 23 bytes and shorten the hot
-paths.  The savings are collected in the labeled `RECLAIMED_ROM4_SPACE`
-block at `$1fe5-$1ffb`, immediately before the fixed `$2000` RAM boundary.
-Code and tables
+These exact-equivalence substitutions, together with the bit-mask lookup
+described below, reclaim 24 bytes and shorten the hot paths.  The savings are
+collected in the labeled `RECLAIMED_ROM4_SPACE` block at `$1fe0-$1ff7`,
+immediately before the fixed `$2000` RAM boundary.  Code and tables
 between the optimized sites and that boundary therefore genuinely relocate;
 the block is not a collection of holes left at the old addresses.
 
 Legacy labels such as `o0781` retain their original-address names as
 provenance; after compaction, their assembled addresses may differ.
+
+`CHECK_ATH_BIT_OF_HL`, `SET_ATH_BIT_OF_HL`, and `CLEAR_ATH_BIT_OF_HL` now use
+the eight-byte `BIT_MASK_TABLE` at `$1ff8-$1fff`.  This replaces the old
+variable-time shift loop while preserving its complete calling contract:
+`A` returns the original bit number, `HL/BC` are preserved, and the test flags
+still describe the selected bit.  Pinning the table to the final eight bytes
+of ROM 4 makes its low-byte indexed lookup safe without a page-carry branch.
 
 Run the broader opcode regression from `upstream/mame` with:
 
