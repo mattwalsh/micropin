@@ -62,8 +62,8 @@ int main(void)
     // 2. Configure the bus-facing GPIO (data bus starts tristated).
     init_bus_gpio();
 
-    // 3. Build the fake FAT12 system area and load all ROM images from
-    //    flash into RAM *before* core1 starts touching those buffers.
+    // 3. Initialize storage and populate the active ROM buffers before
+    //    core1 starts serving them.
     msc_disk_init();
 #ifdef APERTURE_ONLY
     // The dedicated diagnostic firmware has no USB mass-storage interface
@@ -89,7 +89,10 @@ int main(void)
     tud_init(0); // RP2040 has a single USB controller: port 0
 
     // 6. Only now release the target from reset.
-    reset_control_notify_flush_complete(); // reuses the "release" path
+#ifdef ROMULATOR_FLASH_DISK
+    if (msc_disk_rom_ready())
+#endif
+        reset_control_notify_flush_complete();
 
     while (true) {
         tud_task();
@@ -101,7 +104,10 @@ int main(void)
 #ifndef APERTURE_ONLY
         msc_disk_task();
 #endif
-        reset_control_task();
+#ifdef ROMULATOR_FLASH_DISK
+        if (msc_disk_rom_ready())
+#endif
+            reset_control_task();
 
     }
 }

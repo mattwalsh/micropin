@@ -166,11 +166,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "action",
-        choices=("reset", "mount", "eject", "reload", "mode", "info", "status"),
+        choices=("reset", "mount", "eject", "reload", "mode", "info", "status", "verify"),
     )
     parser.add_argument("value", nargs="?", help="firmware path (reload) or rom/aperture (mode)")
     parser.add_argument("--device", help="explicit CDC serial device")
     parser.add_argument("--timeout", type=float, default=15, help="volume discovery timeout")
+    parser.add_argument("--wait", action="store_true", help="wait for the reset acknowledgement")
     args = parser.parse_args()
     if args.value and not (args.action.startswith("reload") or args.action == "mode"):
         parser.error("an argument is only valid for reload or mode actions")
@@ -192,7 +193,15 @@ def main():
         send(device, "mount")
         print(f"ROM storage: {wait_volume('EPROMEMU', args.timeout)}")
     elif args.action == "reset":
+        if args.wait:
+            result = query(device, "reset")
+            print(result)
+            return 0 if result == "reset ok" else 1
         send(device, "reset")
+    elif args.action == "verify":
+        result = query(device, "verify")
+        print(result)
+        return 0 if result == "verify match" else 1
     elif args.action == "mode":
         send(device, f"setmode {args.value}")
     else:

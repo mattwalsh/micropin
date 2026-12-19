@@ -8,6 +8,7 @@ project(pico_eprom_emulator C CXX ASM)
 option(APERTURE_ONLY "Build CDC-only firmware with CE4 permanently in aperture mode" OFF)
 option(WS2812_ON_CE4 "Use ROM5 /CE (GP26) as the WS2812B data pin" OFF)
 option(APERTURE_ON_CE2 "Serve the aperture from ROM3 /CE2 (GP21) instead of CE4" OFF)
+option(ROMULATOR_FLASH_DISK "Use the experimental persistent USB volume" OFF)
 set(ROMULATOR_SYS_CLOCK_KHZ 0 CACHE STRING
     "Optional RP2040 system-clock override for ROM timing diagnostics (0 = default)")
 
@@ -19,11 +20,19 @@ set(PICO_BOARD pico CACHE STRING "Board type")
 
 pico_sdk_init()
 
+set(ROMULATOR_DISK_SOURCE src/msc_disk.c)
+if(ROMULATOR_FLASH_DISK)
+    if(APERTURE_ONLY)
+        message(FATAL_ERROR "The flash disk requires USB mass storage")
+    endif()
+    set(ROMULATOR_DISK_SOURCE src/msc_flash_disk.c)
+endif()
+
 add_executable(pico_eprom_emulator
     src/main.c
     src/core1_emulator.c
     src/reset_control.c
-    src/msc_disk.c
+    ${ROMULATOR_DISK_SOURCE}
     src/usb_control.c
     src/usb_descriptors.c
     src/ws2812_frame.c
@@ -42,6 +51,9 @@ target_include_directories(pico_eprom_emulator PRIVATE
 target_compile_definitions(pico_eprom_emulator PRIVATE
     PICO_FLASH_ASSUME_CORE1_SAFE=1
 )
+if(ROMULATOR_FLASH_DISK)
+    target_compile_definitions(pico_eprom_emulator PRIVATE ROMULATOR_FLASH_DISK=1)
+endif()
 
 if(APERTURE_ONLY)
     target_compile_definitions(pico_eprom_emulator PRIVATE APERTURE_ONLY=1)

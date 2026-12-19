@@ -29,4 +29,12 @@ void msc_disk_set_mode(msc_disk_mode_t mode);
 void msc_disk_set_ejected(bool ejected);
 bool msc_disk_is_ejected(void);
 
+#ifdef ROMULATOR_FLASH_DISK
+bool msc_disk_rom_ready(void);
+bool msc_disk_flush(void);
+// Return NULL on success, or the filename/error token on validation failure.
+const char *msc_disk_reload(void);
+const char *msc_disk_verify(bool *match, unsigned *different);
+#endif
+
 #endif // MSC_DISK_H

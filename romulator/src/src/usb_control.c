@@ -136,6 +136,13 @@ static void reply_strobe_diagnostics(void)
 #ifndef APERTURE_ONLY
 static void set_mode(msc_disk_mode_t mode)
 {
+#ifdef ROMULATOR_FLASH_DISK
+    if (!msc_disk_rom_ready()) {
+        msc_disk_set_mode(mode);
+        reply(mode == MSC_DISK_MODE_APERTURE ? "mode aperture ok\r\n" : "mode rom ok\r\n");
+        return;
+    }
+#endif
     // The page can change from executable ROM to mailbox data. Hold the
     // target before changing it, persist the choice, then restart the 8085
     // into ROMs assembled for the new personality.
@@ -151,22 +158,59 @@ static void process_command(void)
     s_command[s_command_len] = '\0';
 
     if (strcmp(s_command, "bootsel") == 0) {
+#ifdef ROMULATOR_FLASH_DISK
+        if (!msc_disk_flush()) {
+            reply("error flash-flush\r\n");
+            s_command_len = 0;
+            return;
+        }
+#endif
         // The boot ROM owns USB from here. Assert target reset immediately so
         // an accidental update cannot leave the pinball CPU using a ROM image
         // while the RP2040 is changing USB personalities.
         reset_control_notify_write();
         reset_usb_boot(0, 0);
     } else if (strcmp(s_command, "reset") == 0) {
+#ifdef ROMULATOR_FLASH_DISK
+        const char *error = msc_disk_reload();
+        if (error) {
+            char response[64];
+            snprintf(response, sizeof response, "error invalid-rom %s\r\n", error);
+            reply(response);
+        } else {
+            reply("reset ok\r\n");
+        }
+    } else if (strcmp(s_command, "verify") == 0) {
+        bool match;
+        unsigned different;
+        const char *error = msc_disk_verify(&match, &different);
+        char response[64];
+        if (error)
+            snprintf(response, sizeof response, "verify invalid-rom %s\r\n", error);
+        else if (match)
+            snprintf(response, sizeof response, "verify match\r\n");
+        else
+            snprintf(response, sizeof response, "verify mismatch slots=%02x\r\n", different);
+        reply(response);
+#else
         reset_control_pulse();
         reply("reset ok\r\n");
+#endif
 #ifndef APERTURE_ONLY
     } else if (strcmp(s_command, "setmode rom") == 0) {
         set_mode(MSC_DISK_MODE_ROM);
     } else if (strcmp(s_command, "setmode aperture") == 0) {
         set_mode(MSC_DISK_MODE_APERTURE);
     } else if (strcmp(s_command, "eject") == 0) {
-        msc_disk_set_ejected(true);
-        reply("eject ok\r\n");
+#ifdef ROMULATOR_FLASH_DISK
+        if (!msc_disk_flush()) {
+            reply("error flash-flush\r\n");
+        } else
+#endif
+        {
+            msc_disk_set_ejected(true);
+            reply("eject ok\r\n");
+        }
     } else if (strcmp(s_command, "mount") == 0) {
         msc_disk_set_ejected(false);
         reply("mount ok\r\n");
