@@ -174,22 +174,43 @@ static void __scratch_x("core1_bus_loop") core1_main(void)
             continue;
         }
 
+#ifdef APERTURE_ON_ROM7_TAIL
+        // Only take this extra path after the ordinary ROM bounds check.
+        // ROM7's prefix still uses its unmodified RAM image. The mailbox
+        // starts at page offset $700 and uses its own atomic bank pointer.
+        const uint32_t offset = addr - APERTURE_PAGE_OFFSET;
+        const bool aperture = entry == aperture_entry &&
+                              entry->limit == APERTURE_PAGE_OFFSET;
+        if (aperture && offset < APERTURE_INPUT_SIZE) {
+            const uint32_t data_bits = (uint32_t)s_tail_mailbox[offset] << PIN_DATA_BASE;
+            sio_hw->gpio_togl = data_bits ^ current_data_bits;
+            current_data_bits = data_bits;
+            sio_hw->gpio_oe_set = DATA_MASK;
+            sio_hw->gpio_clr = (1u << PIN_BUS_DRIVEN);
+            stable = 0;
+            continue;
+        }
+#else
+        const uint32_t offset = addr;
+        const bool aperture = entry == aperture_entry;
+#endif
+
         // No driven byte for this sample: page 4 (motherboard RAM) or an
         // address-strobe read, whose data is the address itself.
         sio_hw->gpio_oe_clr = DATA_MASK;
         sio_hw->gpio_set = (1u << PIN_BUS_DRIVEN);
 
-        if (entry != aperture_entry) {
+        if (!aperture) {
             stable = 0;
-        } else if (addr != candidate || stable == 0u) {
-            candidate = addr;
+        } else if (offset != candidate || stable == 0u) {
+            candidate = offset;
             stable = 1u;
         } else if (stable == 1u) {
             // The same strobe offset in two consecutive samples: a real read
             // cycle, not an address-bus transient. Emitted once per visit.
             stable = 2u;
-            if (addr - STROBE_HIGH_BASE <= STROBE_LAST_OFFSET - STROBE_HIGH_BASE) {
-                strobe_event_push((uint16_t)addr);
+            if (offset - STROBE_HIGH_BASE <= STROBE_LAST_OFFSET - STROBE_HIGH_BASE) {
+                strobe_event_push((uint16_t)offset);
             }
         }
     }

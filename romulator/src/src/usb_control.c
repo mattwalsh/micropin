@@ -133,7 +133,7 @@ static void reply_strobe_diagnostics(void)
     reply(response);
 }
 
-#ifndef APERTURE_ONLY
+#if !defined(APERTURE_ONLY) && !defined(APERTURE_ON_ROM7_TAIL)
 static void set_mode(msc_disk_mode_t mode)
 {
 #ifdef ROMULATOR_FLASH_DISK
@@ -198,9 +198,17 @@ static void process_command(void)
 #endif
 #ifndef APERTURE_ONLY
     } else if (strcmp(s_command, "setmode rom") == 0) {
+#ifdef APERTURE_ON_ROM7_TAIL
+        reply("error aperture-always-enabled\r\n");
+#else
         set_mode(MSC_DISK_MODE_ROM);
+#endif
     } else if (strcmp(s_command, "setmode aperture") == 0) {
+#ifdef APERTURE_ON_ROM7_TAIL
+        reply("mode aperture ok\r\n");
+#else
         set_mode(MSC_DISK_MODE_APERTURE);
+#endif
     } else if (strcmp(s_command, "eject") == 0) {
 #ifdef ROMULATOR_FLASH_DISK
         if (!msc_disk_flush()) {

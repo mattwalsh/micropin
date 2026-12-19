@@ -34,6 +34,14 @@ if [ $? -ne 0 ]; then
     exit 1
 fi
 
+# The ROM7-tail aperture is reserved even if the bytes would be zero.
+# Compressed listings omit ORG padding but retain explicitly emitted bytes.
+listing=$(python3 "$ASM_DIR/src/assembler.py" "$FILE" -A -H -c) || exit 1
+if ! printf '%s\n' "$listing" | awk 'tolower($1) ~ /^0x3f[0-9a-f][0-9a-f]$/ && NF >= 2 { print "BUILD FAILED! ROM data at reserved aperture address " $1; exit 1 }'; then
+    rm -f "$ONE_FILE"
+    exit 1
+fi
+
 # Physical ROMs five and above are decoded after the CPU-visible
 # $2000-$27ff RAM window. Preserve that hole in the assembled image so labels
 # remain CPU addresses.

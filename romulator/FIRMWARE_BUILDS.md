@@ -22,7 +22,8 @@ Run these commands from the Micropin repository root.
 existing CE2 aperture and GP26 LED support. It uses a separate 512 KiB FAT12
 flash volume and imports the prior root ROM files on first boot without
 erasing their old slots. The root still supplies one active set:
-`coin_1.bin`–`coin_4.bin` are required; `coin_5.bin`–`coin_7.bin` are optional.
+`coin_1.bin` is required; absent ROMs 2–7 read as `$00`. Supplied files
+must still be exactly 2 KiB.
 Folders persist, but folder selection is not implemented. Keep the volume's
 factory format rather than reformatting it.
 
@@ -45,6 +46,23 @@ the contents of the motherboard RAM.
 
 Flashing an older UF2 restores the old storage path. It will see the
 original ROM slots, not changes made on the experimental volume.
+
+## ROM7-tail aperture experiment
+
+`make firmware-flash-disk-rom7` produces
+`romulator/build-flash-disk-rom7/pico_eprom_emulator.uf2`. It uses the same
+persistent USB volume and GPIO26 LED interface. The aperture is always on:
+ROM3
+and `$3800–$3EFF` serve normal ROM; only `$3F00–$3FFF` is reserved.
+Mailbox bytes live at `$3F00–$3FBF` and response strobes at
+`$3FC0–$3FE1`. No mode command is needed. The ROM build rejects explicitly
+assembled bytes in `$3F00–$3FFF`; implicit ORG padding is allowed.
+
+Pair it with the rebuilt four-ROM `aperture_roundtrip` image
+(`./build aperture_roundtrip`). Do not mix these images with a
+`$1000` firmware or put code/data needed by an aperture-mode game in
+the reserved ROM7 tail. The Python USB protocol did not change.
+The older `firmware-flash-disk` target still builds the `$1000` layout.
 
 ## Aperture-only diagnostic variant
 

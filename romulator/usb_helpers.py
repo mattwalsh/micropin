@@ -221,7 +221,6 @@ def main():
             shutil.copyfile(source, target)
             os.sync()
         print(f"deployed {source} (MD5 {digest})")
-        print("This firmware uses CE2/$1000 for the aperture and GP26 for WS2812 LEDs.")
     return 0
 
 

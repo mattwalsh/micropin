@@ -229,21 +229,25 @@ static const char *stage_roms(void)
     }
     for (unsigned chip = 0; chip < NUM_CHIPS; chip++) {
         if (!clusters[chip]) {
-            if (chip < 4u) return s_names[chip];
-            memset(s_staging[chip], 0xff, IMAGE_SIZE_BYTES);
+            if (chip == 0u) return s_names[chip]; // reset vector requires ROM1
+            memset(s_staging[chip], 0x00, IMAGE_SIZE_BYTES);
             continue;
         }
         for (unsigned prior = 0; prior < chip; prior++)
             if (clusters[prior] == clusters[chip]) return s_names[chip];
         memcpy(s_staging[chip], disk + cluster_address(clusters[chip]), IMAGE_SIZE_BYTES);
-        if (chip < 4u && erased(s_staging[chip], IMAGE_SIZE_BYTES)) return s_names[chip];
+        if (chip == 0u && erased(s_staging[chip], IMAGE_SIZE_BYTES)) return s_names[chip];
     }
     return NULL;
 }
 
 void msc_disk_init(void)
 {
+#ifdef APERTURE_ON_ROM7_TAIL
+    s_mode = MSC_DISK_MODE_APERTURE;
+#else
     load_mode_metadata();
+#endif
     s_storage_ok = (uintptr_t)&__flash_binary_end <= (uintptr_t)XIP_BASE + DISK_FLASH_OFFSET;
     if (s_storage_ok && erased(flash_at(DISK_FLASH_OFFSET), FLASH_SECTOR_SIZE))
         s_storage_ok = initialize_disk();

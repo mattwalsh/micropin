@@ -21,8 +21,9 @@ The assembler in `/Users/msw/dev/8085-Assembler` must include commit
 ## Deliberate relocation proof
 
 `ROLLOVER_1_HANDLER` originally lived at `$145f`.  Its seven original bytes
-are now NOPs and the handler lives at `$2ff9` in ROM 5.  The playfield switch
-table contains the assembled symbol value `$2ff9`.
+are now NOPs and the handler currently lives at `$2ff5` in ROM 5.  The
+playfield switch table contains that assembled symbol rather than a fixed
+address.
 
 Build and deploy to MAME:
 
@@ -47,7 +48,36 @@ relocated rollover: PASS score=00>00 rollovers=ff>fe
 ```
 
 The rollover bitmap transition is the direct proof: it is performed by the
-handler that moved to `$2ff9`.
+handler that moved to ROM 5.
+
+## Packed native-AY music
+
+The original two-byte `(566 pitch, legacy control)` notes are now two-byte
+native AY notes:
+
+```text
+byte 0: SSSSPPPP    style 0-15, AY period bits 11-8
+byte 1: pppppppp    AY period bits 7-0
+```
+
+AY period zero is a rest.  A single `$ff` byte remains the sequence
+terminator; consequently style 15 with a period in `$f00-$fff` is reserved.
+The four-bit style indexes `AY_STYLE_TABLE`, whose four-byte entries contain
+the software duration, R7 mixer, R6 noise period, and R8 volume/envelope
+selection.  Styles 0-4 are musical lengths, 5-9 are reflex lengths, and
+10-14 are prepared tone-plus-noise percussion lengths.  Style 15 preserves
+the stock 13-tick rest.
+
+This removes the 512-byte legacy-pitch conversion table and its sixth ROM.
+The variant is once again five physical ROMs, with ROM 5 fixed at `$2800` by
+an `ORG` directive.  Replacing the old duration comparison chain also frees
+`$1f91-$1fdf`; the existing 24-byte cove remains at `$1fe0-$1ff7`, followed
+by the deliberately pinned bit-mask table at `$1ff8-$1fff`.
+
+The local `pencup2c` MAME configuration includes a write-only AY-3-8912 at
+ports `$0b/$0c`, models the motherboard's inverted AY bus, and uses a nominal
+1 MHz clock.  The historical four-ROM configurations retain their existing
+566 sound model.
 
 ## Undocumented 8085 compaction
 

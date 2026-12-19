@@ -32,8 +32,10 @@ page is 2 KB.
 | `$3000-$37FF` | 6 | `COIN_6.BIN` | `COIN_6.BIN` |
 | `$3800-$3FFF` | 7 | `COIN_7.BIN` | `COIN_7.BIN` |
 
-The aperture is permanently located at `$1000-$17FF`; it never occupies ROM 5.
-GP26 is permanently available for the WS2812 data signal.
+The table above describes the original CE2 firmware. The experimental
+`firmware-flash-disk-rom7` build instead permanently reserves `$3F00-$3FFF`;
+ROM3 and the rest of ROM7 remain ordinary ROM. Both layouts
+leave GP26 available for the WS2812 data signal.
 
 ## Runtime modes
 
@@ -62,8 +64,9 @@ cp -X aperture_roundtrip/coin_{1,2,3,4}.bin /Volumes/EPROMEMU/
 ./romulator-eject --device /dev/cu.usbmodemEPROM5_00011
 ```
 
-`aperture_roundtrip.asm` deliberately leaves page 2 free and defines its
-mailbox sequence byte at `$1000`.
+The current `aperture_roundtrip.asm` defines its mailbox sequence byte
+at `$3F00`; use the matching ROM7-tail UF2. See
+[firmware builds](FIRMWARE_BUILDS.md) for both layouts.
 
 ## LEDs and control USB
 

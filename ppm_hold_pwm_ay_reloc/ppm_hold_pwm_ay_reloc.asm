@@ -131,11 +131,15 @@ TONE_PITCH EQU 0xa
 AY_REGISTER EQU 0x0b
 AY_DATA EQU 0x0c
 AY_VOLUME EQU 0x03
-AY_ENVELOPE_PERIOD_LO EQU 0x00 ; decay period $0400
-AY_ENVELOPE_PERIOD_HI EQU 0x04
+; One-shot musical decay.  $0018 proved far too fast on the physical board,
+; reducing notes to clicks.  $0200 is a conservative two-times-faster taper
+; than the original working $0400 setting.
+AY_ENVELOPE_PERIOD_LO EQU 0x00 ; decay period $0200
+AY_ENVELOPE_PERIOD_HI EQU 0x02
 AY_ENVELOPE_SHAPE EQU 0x09
 AY_GATE_TRIGGER EQU 0xff       ; required shared audio-path pre-trigger
 AY_GATE_NORMAL EQU 0x12         ; measured quieter usable shared-path mode
+AY_MUTE_PRICE_ONES EQU 0x05    ; packed-BCD right price digit is the mute key
 LAMP_D EQU 0xd
 LAMP_E EQU 0xe
 LAMP_F EQU 0xf
@@ -2436,62 +2440,19 @@ TONE_PLAY:
         RM
         MOV A,M
         MOV B,A
-        NOP
-        NOP
         INX H
         MOV A,M
+        ; Packed native-AY note:
+        ;   first byte  = SSSSPPPP (style, period bits 11-8)
+        ;   second byte = period bits 7-0
+        ; AY_PLAY_TONE returns the selected style's software duration in A.
         CALL AY_PLAY_TONE
-        NOP
         SHLD NEXT_TONE
-        LXI D, TONE_DURATION_TIMER_TABLE
-        CPI #00
-o11b3:  JZ j11ef
-        CPI #02
-o11b8:  JZ j11ee
-        CPI #04
-o11bd:  JZ j11ed
-        CPI #08
-o11c2:  JZ j11ec
-        CPI #0c
-o11c7:  JZ j11eb
-        CPI #10
-o11cc:  JZ j11ea
-        CPI #2c
-o11d1:  JZ j11e9
-        CPI #28
-o11d6:  JZ j11e8
-        CPI #24
-o11db:  JZ j11e7
-        CPI #20
-o11e0:  JZ j11e6
-o11e3:  JMP j11ef
-j11e6:  INX D ;o11e0
-j11e7:  INX D ;o11db
-j11e8:  INX D ;o11d6
-j11e9:  INX D ;o11d1
-j11ea:  INX D ;o11cc
-j11eb:  INX D ;o11c7
-j11ec:  INX D ;o11c2
-j11ed:  INX D ;o11bd
-j11ee:  INX D ;o11b8
-j11ef:  LDAX D ;o11b3,o11e3
         STA TONE_TIMER
         LXI H, GAME_STATE
         MVI A, #05
 o11f8:  CALL SET_ATH_BIT_OF_HL
         RET
-
-TONE_DURATION_TIMER_TABLE:
-        DB #0d
-        DB #0a
-        DB #0e
-        DB #0a
-        DB #18
-        DB #20
-        DB #0a
-        DB #05
-        DB #02
-        DB #32
 TONE_TIMER_EXPIRED:
 TIMER_01_EXPIRED:
         LXI H, GAME_STATE
@@ -2576,253 +2537,192 @@ j129a:  MOV E,M ;o1294
         POP H
         RET
 
+; PACKED AY MUSIC FORMAT
+;
+; Each note occupies two bytes:
+;
+;   byte 0: SSSSPPPP  style index S, AY period bits 11-8
+;   byte 1: pppppppp  AY period bits 7-0
+;
+; The 12-bit period is written directly to AY Channel A registers R1:R0.
+; Period $000 is a rest: the channel is muted but the selected style's timer
+; still controls when the sequencer advances.  A single $ff byte terminates a
+; sequence, so style $f with periods $f00-$fff is intentionally unavailable.
+;
+; The four-bit style indexes AY_STYLE_TABLE.  Each four-byte descriptor is:
+;
+;   duration in board-periodic timer ticks, R7 mixer, R6 noise period,
+;   R8 volume/envelope selection
+;
+; R8 bit 4 requests the common hardware envelope and causes R13 to be
+; rewritten for each note.  The fixed port-9 $ff/$12 trigger sequence remains
+; independent of the packed style.
 MUSIC_DATA_START:
         DB #ff
 BUMPER_25_MUSIC_2:
-        DB #ca
-        DB #08
+        DB #60 ; reflex-short, AY period $0e4
+        DB #e4
         DB #ff
 BUMPER_50_MUSIC:
-        DB #aa
-        DB #08
+        DB #61 ; reflex-short, AY period $10f
+        DB #0f
         DB #ff
 BUMPER_100_MUSIC:
-        DB #87
-        DB #08
+        DB #61 ; reflex-short, AY period $155
+        DB #55
         DB #ff
 BUMPER_10_MUSIC:
-        DB #65
-        DB #08
+        DB #61 ; reflex-short, AY period $1c8
+        DB #c8
         DB #ff
         ; Left sling: raise two octaves for the AY / existing audio path.
 LEFT_SLING_TONE:
-        DB #cc
-        DB #08
+        DB #60 ; reflex-short, AY period $0e2
+        DB #e2
         DB #ff
         ; Right sling: likewise, preserving the original interval.
 RIGHT_SLING_TONE:
-        DB #f0
-        DB #08
+        DB #60 ; reflex-short, AY period $0c0
+        DB #c0
         DB #ff
 SILENCE_END_LOOP_MUSIC:
-        DB #1c
+        DB #f0 ; legacy-rest duration, AY period $000
         DB #00
         DB #ff
 TILT_MUSIC:
-        DB #43
-        DB #08
-        DB #87
-        DB #08
-        DB #43
-        DB #08
-        DB #87
-        DB #08
-        DB #43
-        DB #08
-        DB #87
-        DB #08
-        DB #43
-        DB #08
-        DB #87
-        DB #08
-        DB #43
-        DB #08
-        DB #87
-        DB #08
+        DB #12, #b0 ; music-short, AY period $2b0
+        DB #11, #55 ; music-short, AY period $155
+        DB #12, #b0
+        DB #11, #55
+        DB #12, #b0
+        DB #11, #55
+        DB #12, #b0
+        DB #11, #55
+        DB #12, #b0
+        DB #11, #55
         DB #ff
 BONUS_MUSIC:
-        DB #55
-        DB #08
+        DB #12, #1e ; music-short, AY period $21e
         DB #ff
 START_PLAYER_MUSIC:
-        DB #3c
-        DB #08
+        DB #13, #00 ; music-short, AY period $300
         DB #ff
 UNKNOWN_MUSIC:
-        DB #2b
-        DB #08
+        DB #14, #30 ; music-short, AY period $430
         DB #ff
 LOW_MUSIC:
-        DB #22
-        DB #08
+        DB #15, #4b ; music-short, AY period $54b
         DB #ff
 OOPS_MUSIC:
-        DB #22
-        DB #28
-        DB #1e
-        DB #0c
+        DB #05, #4b ; music-very-short, AY period $54b
+        DB #36, #00 ; music-long, AY period $600
         DB #ff
 OOPS2_MUSIC:
-        DB #15
-        DB #02
-        DB #15
-        DB #0c
+        DB #18, #92 ; music-short, AY period $892
+        DB #38, #92 ; music-long, AY period $892
         DB #ff
 LIL_VICTORY_MUSIC:
-        DB #33
-        DB #08
-        DB #43
-        DB #0c
+        DB #13, #88 ; music-short, AY period $388
+        DB #32, #b0 ; music-long, AY period $2b0
         DB #ff
 LIT_STANDUP_MUSIC:
-        DB #78
-        DB #28
-        DB #50
-        DB #28
-        DB #78
-        DB #28
-        DB #50
-        DB #28
-        DB #78
-        DB #28
-        DB #50
-        DB #28
+        DB #01, #80 ; music-very-short, AY period $180
+        DB #02, #40 ; music-very-short, AY period $240
+        DB #01, #80
+        DB #02, #40
+        DB #01, #80
+        DB #02, #40
         DB #ff
 ; game over music
 GAME_OVER_MUSIC:
-        DB #98
-        DB #08
-        DB #ca
-        DB #08
-        DB #00
-        DB #00
-        DB #ca
-        DB #08
-        DB #98
-        DB #08
-        DB #00
-        DB #00
-        DB #98
-        DB #08
-        DB #7f
-        DB #08
-        DB #00
-        DB #00
-        DB #7f
-        DB #08
-        DB #65
-        DB #08
+        DB #11, #2f ; music-short, AY period $12f
+        DB #10, #e4 ; music-short, AY period $0e4
+        DB #f0, #00 ; rest
+        DB #10, #e4
+        DB #11, #2f
+        DB #f0, #00 ; rest
+        DB #11, #2f
+        DB #11, #6b ; music-short, AY period $16b
+        DB #f0, #00 ; rest
+        DB #11, #6b
+        DB #11, #c8 ; music-short, AY period $1c8
         DB #ff
 ; spread takeover music
 SPREAD_TAKEOVER_MUSIC:
-        DB #43
-        DB #20
-        DB #43
-        DB #08
-        DB #55
-        DB #08
-        DB #65
-        DB #08
-        DB #72
-        DB #0c
+        DB #40, #00 ; music-very-long rest
+        DB #12, #b0 ; music-short, AY period $2b0
+        DB #12, #1e ; music-short, AY period $21e
+        DB #11, #c8 ; music-short, AY period $1c8
+        DB #31, #94 ; music-long, AY period $194
         DB #ff
 ; morse code music
 MORSE_CODE_MUSIC:
-        DB #43
-        DB #04
-        DB #43
-        DB #04
-        DB #43
-        DB #00
-        DB #43
-        DB #04
-        DB #43
-        DB #04
-        DB #43
-        DB #00
-        DB #43
-        DB #04
-        DB #43
-        DB #04
+        DB #22, #b0 ; music-medium, AY period $2b0
+        DB #22, #b0
+        DB #f0, #00 ; rest
+        DB #22, #b0
+        DB #22, #b0
+        DB #f0, #00 ; rest
+        DB #22, #b0
+        DB #22, #b0
         DB #ff
 ; bumper 25 music
 BUMPER_25_MUSIC:
-        DB #c6
-        DB #08
+        DB #10, #e9 ; music-short, AY period $0e9
         DB #ff
 ; spread music
 SPREAD_HRM_MUSIC:
-        DB #4c
-        DB #0c
+        DB #32, #5e ; music-long, AY period $25e
         DB #ff
 ; longer bumper 25 music
 LONGER_BUMPER_25_MUSIC:
-        DB #ca
-        DB #08
-        DB #ca
-        DB #08
-        DB #ca
-        DB #08
-        DB #ca
-        DB #0c
+        DB #10, #e4 ; music-short, AY period $0e4
+        DB #10, #e4
+        DB #10, #e4
+        DB #30, #e4 ; music-long, AY period $0e4
         DB #ff
 ; credit music
 CREDIT_MUSIC:
-        DB #78
-        DB #28
-        DB #65
-        DB #04
+        DB #01, #80 ; music-very-short, AY period $180
+        DB #21, #c8 ; music-medium, AY period $1c8
         DB #ff
 ; next player music
 NEXT_PLAYER_MUSIC:
-        DB #a0
-        DB #2c
-        DB #a0
-        DB #0c
+        DB #11, #20 ; music-short, AY period $120
+        DB #31, #20 ; music-long, AY period $120
         DB #ff
 ; outlane music
 OUTLANE_MUSIC:
-        DB #15
-        DB #0c
+        DB #38, #92 ; music-long, AY period $892
         DB #ff
 ; silence music
 SILENCE_MUSIC:
-        DB #ca
-        DB #00
+        DB #f0, #00 ; rest
         DB #ff
 ; funkytown
 HIGH_SCORE_MUSIC:
-        DB #87
-        DB #0c
-        DB #87
-        DB #0c
-        DB #78
-        DB #0c
-        DB #87
-        DB #0c
-        DB #00
-        DB #00
-        DB #65
-        DB #0c
-        DB #00
-        DB #00
-        DB #65
-        DB #0c
-        DB #87
-        DB #0c
-        DB #bf
-        DB #0c
-        DB #aa
-        DB #0c
-        DB #87
-        DB #0c
+        DB #31, #55 ; music-long, AY period $155
+        DB #31, #55
+        DB #31, #80 ; music-long, AY period $180
+        DB #31, #55
+        DB #f0, #00 ; rest
+        DB #31, #c8 ; music-long, AY period $1c8
+        DB #f0, #00 ; rest
+        DB #31, #c8
+        DB #31, #55
+        DB #30, #f1 ; music-long, AY period $0f1
+        DB #31, #0f ; music-long, AY period $10f
+        DB #31, #55
         DB #ff
 ; popcorn
 POPCORN_MUSIC:
-        DB #f1
-        DB #04
-        DB #d6
-        DB #04
-        DB #f1
-        DB #04
-        DB #b4
-        DB #04
-        DB #8f
-        DB #04
-        DB #b4
-        DB #04
-        DB #78
-        DB #04
+        DB #20, #bf ; music-medium, AY period $0bf
+        DB #20, #d7 ; music-medium, AY period $0d7
+        DB #20, #bf
+        DB #21, #00 ; music-medium, AY period $100
+        DB #21, #42 ; music-medium, AY period $142
+        DB #21, #00
+        DB #21, #80 ; music-medium, AY period $180
         DB #ff
         DB #ff
         DB #ff
@@ -4342,6 +4242,11 @@ ADD_PULL_IN_MASK:
 ; The bit-mask rewrite adds one more usable byte, for 24 total, while the
 ; table occupies the four old filler bytes plus four bytes of its own savings.
 ; Keep this block and BIT_MASK_TABLE against the fixed $2000 RAM boundary.
+; The packed AY decoder separately reclaimed $1f91-$1fdf.  ORG zero-fills
+; that 79-byte cove while preserving the deliberately pinned blocks below.
+PACKED_AY_RECLAIMED_SPACE:
+        ORG #1fe0
+PACKED_AY_RECLAIMED_SPACE_END:
 RECLAIMED_ROM4_SPACE:
         NOP ; 01
         NOP ; 02
@@ -6418,6 +6323,9 @@ BIT_MASK_TABLE:
         NOP
         NOP
         NOP
+        ; ROM 5 is physically decoded at $2800, after the motherboard RAM
+        ; window.  ORG keeps compaction in ROMs 1-4 from leaking into it.
+        ORG #2800
         POP PSW
         INR B
         SUI #04
@@ -6432,8 +6340,9 @@ BIT_MASK_TABLE:
         MOV A,B
         INR B
         RST 7
-; ROM 5 ($2810 onward): AY sound backend for the original two-byte sound
-; streams.  TONE_PLAY still performs all timing and pointer advancement.
+; ROM 5 ($2810 onward): AY sound backend for packed two-byte native-AY notes.
+; TONE_PLAY still performs pointer advancement; AY_PLAY_TONE returns the
+; selected style's duration in board-periodic timer ticks.
 ;
 ; The board has an inverter between the 8085 and the AY data/control bus, so
 ; AY_WRITE_REG complements the register number and data byte before OUTing it.
@@ -6490,54 +6399,85 @@ AY_MUTE:
         POP B
         RET
 
-; Entry: B = original 566 pitch byte, A = original tone-character byte.
-; Return: A is unchanged so the original duration scheduler below TONE_PLAY
-; can continue to interpret it.  ROM 6 holds two-byte AY periods indexed by
-; the original frequency-proportional pitch byte.
+; Entry: B = SSSSPPPP (style and AY period bits 11-8), A = period bits 7-0.
+; Return: A = software duration selected by style S.  Period zero is a rest.
+; Each four-byte style descriptor is timer, R7 mixer, R6 noise, R8 volume.
+; An envelope-enabled R8 value also retriggers the common R13 shape.
 AY_PLAY_TONE:
-        PUSH PSW
         PUSH B
-        ANI #1e
+        PUSH D
+        PUSH H
+        MOV E,A
+        MOV A,B
+        ANI #0f
+        MOV D,A
+        MOV A,B
+        ANI #f0
+        RRC
+        RRC
+        RRC
+        RRC
+        ADD A
+        ADD A
+        MOV C,A
+        MVI B,#00
+        LXI H,AY_STYLE_TABLE
+        DAD B
+        MOV A,M
+        PUSH PSW
+        ; PRICE_1 is packed BCD as displayed: tens in the high nibble and the
+        ; second/right digit in the low nibble.  A right digit of 5 is the
+        ; operator's hidden mute setting.  Keep returning the style timer so
+        ; songs continue advancing silently and resume cleanly if it changes.
+        LDA PRICE_1
+        ANI #0f
+        CPI AY_MUTE_PRICE_ONES
+        JZ AY_PLAY_TONE_MUTE
+        MOV A,D
+        ORA E
         JZ AY_PLAY_TONE_MUTE
         ; Port $09 is not simply a steady volume setting on this board.  A
         ; note must begin with its $ff trigger, then restore $12 only after
         ; the AY register writes are complete.  Writing $12 alone is silent.
         MVI A, AY_GATE_TRIGGER
         OUT TONE_ENABLE_DUR
-        PUSH H
-        LXI H, AY_PERIOD_TABLE
-        MOV E,B
-        MVI D, #00
-        DAD D
-        DAD D
-        MOV C,M
-        INX H
-        MOV A,M
-        MOV D,A
-        POP H
         MVI B, #00
+        MOV C,E
         CALL AY_WRITE_REG
         MVI B, #01
         MOV C,D
         CALL AY_WRITE_REG
-        MVI B, #08
-        MVI C, #10
+        INX H
+        MOV C,M
+        MVI B,#07
         CALL AY_WRITE_REG
-        ; Rewriting R13 restarts the same decay on every note.
+        INX H
+        MOV C,M
+        MVI B,#06
+        CALL AY_WRITE_REG
+        INX H
+        MOV C,M
+        MVI B, #08
+        CALL AY_WRITE_REG
+        MOV A,C
+        ANI #10
+        JZ AY_PLAY_TONE_NO_ENVELOPE
+        ; Rewriting R13 restarts the common decay on every envelope note.
         MVI B, #0d
         MVI C, AY_ENVELOPE_SHAPE
         CALL AY_WRITE_REG
+AY_PLAY_TONE_NO_ENVELOPE:
         ; The downstream legacy audio gate needs a fresh trigger per note.
         MVI A, AY_GATE_NORMAL
         OUT TONE_ENABLE_DUR
         JMP AY_PLAY_TONE_DONE
 AY_PLAY_TONE_MUTE:
-        MVI B, #08
-        MVI C, #00
-        CALL AY_WRITE_REG
+        CALL AY_MUTE
 AY_PLAY_TONE_DONE:
-        POP B
         POP PSW
+        POP H
+        POP D
+        POP B
         RET
 
 ; Entry: B = AY register, C = non-inverted AY value.
@@ -6549,113 +6489,30 @@ AY_WRITE_REG:
         CMA
         OUT AY_DATA
         RET
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
+
+; Packed-note style palette.  Styles 0-4 are musical lengths, 5-9 are the
+; corresponding reflex lengths, and 10-14 are tone-plus-noise percussion.
+; Style 15 preserves the stock 13-tick rest used by legacy control $00.
+; Reflex styles use Channel A noise without tone for a crash-like impact.
+; Their timers are twice the corresponding musical lengths; the currently
+; used reflex-short style 6 therefore lasts 20 rather than 10 timer ticks.
+AY_STYLE_TABLE:
+        DB #07, #3e, #00, #10 ; 0: music very short
+        DB #0d, #3e, #00, #10 ; 1: music short
+        DB #12, #3e, #00, #10 ; 2: music medium
+        DB #1e, #3e, #00, #10 ; 3: music long
+        DB #40, #3e, #00, #10 ; 4: music very long
+        DB #0a, #37, #08, #0f ; 5: reflex very short, fixed-volume noise A
+        DB #14, #37, #08, #0f ; 6: reflex short, fixed-volume noise A
+        DB #1c, #37, #08, #0f ; 7: reflex medium, fixed-volume noise A
+        DB #30, #37, #08, #0f ; 8: reflex long, fixed-volume noise A
+        DB #64, #37, #08, #0f ; 9: reflex very long, fixed-volume noise A
+        DB #05, #36, #10, #10 ; a: noise very short
+        DB #0a, #36, #10, #10 ; b: noise short
+        DB #0e, #36, #10, #10 ; c: noise medium
+        DB #18, #36, #10, #10 ; d: noise long
+        DB #32, #36, #10, #10 ; e: noise very long
+        DB #0d, #3e, #00, #10 ; f: legacy rest length
         NOP
         NOP
         NOP
@@ -8415,2055 +8272,6 @@ ROLLOVER_1_HANDLER:
         MVI C, #00
         MVI B, #02
         JMP PROCESS_ROLLOVER
-        NOP
-        NOP
-        NOP
-        NOP
-; ROM 6 ($3000-$37ff): legacy-pitch to AY-period lookup table.
-; Entry N is little-endian round($b400 / N), clamped to the AY's 12 bits.
-; Entry zero is reserved for a rest/no period.
-AY_PERIOD_TABLE:
-        DB #00
-        DB #00
-        DB #ff
-        DB #0f
-        DB #ff
-        DB #0f
-        DB #ff
-        DB #0f
-        DB #ff
-        DB #0f
-        DB #ff
-        DB #0f
-        DB #ff
-        DB #0f
-        DB #ff
-        DB #0f
-        DB #ff
-        DB #0f
-        DB #ff
-        DB #0f
-        DB #ff
-        DB #0f
-        DB #ff
-        DB #0f
-        DB #00
-        DB #0f
-        DB #d9
-        DB #0d
-        DB #db
-        DB #0c
-        DB #00
-        DB #0c
-        DB #40
-        DB #0b
-        DB #97
-        DB #0a
-        DB #00
-        DB #0a
-        DB #79
-        DB #09
-        DB #00
-        DB #09
-        DB #92
-        DB #08
-        DB #2f
-        DB #08
-        DB #d3
-        DB #07
-        DB #80
-        DB #07
-        DB #33
-        DB #07
-        DB #ec
-        DB #06
-        DB #ab
-        DB #06
-        DB #6e
-        DB #06
-        DB #35
-        DB #06
-        DB #00
-        DB #06
-        DB #ce
-        DB #05
-        DB #a0
-        DB #05
-        DB #74
-        DB #05
-        DB #4b
-        DB #05
-        DB #25
-        DB #05
-        DB #00
-        DB #05
-        DB #dd
-        DB #04
-        DB #bd
-        DB #04
-        DB #9e
-        DB #04
-        DB #80
-        DB #04
-        DB #64
-        DB #04
-        DB #49
-        DB #04
-        DB #30
-        DB #04
-        DB #17
-        DB #04
-        DB #00
-        DB #04
-        DB #ea
-        DB #03
-        DB #d4
-        DB #03
-        DB #c0
-        DB #03
-        DB #ac
-        DB #03
-        DB #9a
-        DB #03
-        DB #88
-        DB #03
-        DB #76
-        DB #03
-        DB #65
-        DB #03
-        DB #55
-        DB #03
-        DB #46
-        DB #03
-        DB #37
-        DB #03
-        DB #28
-        DB #03
-        DB #1a
-        DB #03
-        DB #0d
-        DB #03
-        DB #00
-        DB #03
-        DB #f3
-        DB #02
-        DB #e7
-        DB #02
-        DB #db
-        DB #02
-        DB #d0
-        DB #02
-        DB #c5
-        DB #02
-        DB #ba
-        DB #02
-        DB #b0
-        DB #02
-        DB #a6
-        DB #02
-        DB #9c
-        DB #02
-        DB #92
-        DB #02
-        DB #89
-        DB #02
-        DB #80
-        DB #02
-        DB #77
-        DB #02
-        DB #6f
-        DB #02
-        DB #66
-        DB #02
-        DB #5e
-        DB #02
-        DB #56
-        DB #02
-        DB #4f
-        DB #02
-        DB #47
-        DB #02
-        DB #40
-        DB #02
-        DB #39
-        DB #02
-        DB #32
-        DB #02
-        DB #2b
-        DB #02
-        DB #25
-        DB #02
-        DB #1e
-        DB #02
-        DB #18
-        DB #02
-        DB #12
-        DB #02
-        DB #0c
-        DB #02
-        DB #06
-        DB #02
-        DB #00
-        DB #02
-        DB #fa
-        DB #01
-        DB #f5
-        DB #01
-        DB #ef
-        DB #01
-        DB #ea
-        DB #01
-        DB #e5
-        DB #01
-        DB #e0
-        DB #01
-        DB #db
-        DB #01
-        DB #d6
-        DB #01
-        DB #d1
-        DB #01
-        DB #cd
-        DB #01
-        DB #c8
-        DB #01
-        DB #c4
-        DB #01
-        DB #bf
-        DB #01
-        DB #bb
-        DB #01
-        DB #b7
-        DB #01
-        DB #b3
-        DB #01
-        DB #af
-        DB #01
-        DB #ab
-        DB #01
-        DB #a7
-        DB #01
-        DB #a3
-        DB #01
-        DB #9f
-        DB #01
-        DB #9b
-        DB #01
-        DB #98
-        DB #01
-        DB #94
-        DB #01
-        DB #91
-        DB #01
-        DB #8d
-        DB #01
-        DB #8a
-        DB #01
-        DB #87
-        DB #01
-        DB #83
-        DB #01
-        DB #80
-        DB #01
-        DB #7d
-        DB #01
-        DB #7a
-        DB #01
-        DB #77
-        DB #01
-        DB #74
-        DB #01
-        DB #71
-        DB #01
-        DB #6e
-        DB #01
-        DB #6b
-        DB #01
-        DB #68
-        DB #01
-        DB #65
-        DB #01
-        DB #62
-        DB #01
-        DB #60
-        DB #01
-        DB #5d
-        DB #01
-        DB #5a
-        DB #01
-        DB #58
-        DB #01
-        DB #55
-        DB #01
-        DB #53
-        DB #01
-        DB #50
-        DB #01
-        DB #4e
-        DB #01
-        DB #4c
-        DB #01
-        DB #49
-        DB #01
-        DB #47
-        DB #01
-        DB #45
-        DB #01
-        DB #42
-        DB #01
-        DB #40
-        DB #01
-        DB #3e
-        DB #01
-        DB #3c
-        DB #01
-        DB #39
-        DB #01
-        DB #37
-        DB #01
-        DB #35
-        DB #01
-        DB #33
-        DB #01
-        DB #31
-        DB #01
-        DB #2f
-        DB #01
-        DB #2d
-        DB #01
-        DB #2b
-        DB #01
-        DB #29
-        DB #01
-        DB #27
-        DB #01
-        DB #26
-        DB #01
-        DB #24
-        DB #01
-        DB #22
-        DB #01
-        DB #20
-        DB #01
-        DB #1e
-        DB #01
-        DB #1c
-        DB #01
-        DB #1b
-        DB #01
-        DB #19
-        DB #01
-        DB #17
-        DB #01
-        DB #16
-        DB #01
-        DB #14
-        DB #01
-        DB #12
-        DB #01
-        DB #11
-        DB #01
-        DB #0f
-        DB #01
-        DB #0d
-        DB #01
-        DB #0c
-        DB #01
-        DB #0a
-        DB #01
-        DB #09
-        DB #01
-        DB #07
-        DB #01
-        DB #06
-        DB #01
-        DB #04
-        DB #01
-        DB #03
-        DB #01
-        DB #01
-        DB #01
-        DB #00
-        DB #01
-        DB #ff
-        DB #00
-        DB #fd
-        DB #00
-        DB #fc
-        DB #00
-        DB #fa
-        DB #00
-        DB #f9
-        DB #00
-        DB #f8
-        DB #00
-        DB #f6
-        DB #00
-        DB #f5
-        DB #00
-        DB #f4
-        DB #00
-        DB #f3
-        DB #00
-        DB #f1
-        DB #00
-        DB #f0
-        DB #00
-        DB #ef
-        DB #00
-        DB #ee
-        DB #00
-        DB #ec
-        DB #00
-        DB #eb
-        DB #00
-        DB #ea
-        DB #00
-        DB #e9
-        DB #00
-        DB #e8
-        DB #00
-        DB #e6
-        DB #00
-        DB #e5
-        DB #00
-        DB #e4
-        DB #00
-        DB #e3
-        DB #00
-        DB #e2
-        DB #00
-        DB #e1
-        DB #00
-        DB #e0
-        DB #00
-        DB #df
-        DB #00
-        DB #de
-        DB #00
-        DB #dc
-        DB #00
-        DB #db
-        DB #00
-        DB #da
-        DB #00
-        DB #d9
-        DB #00
-        DB #d8
-        DB #00
-        DB #d7
-        DB #00
-        DB #d6
-        DB #00
-        DB #d5
-        DB #00
-        DB #d4
-        DB #00
-        DB #d3
-        DB #00
-        DB #d2
-        DB #00
-        DB #d1
-        DB #00
-        DB #d1
-        DB #00
-        DB #d0
-        DB #00
-        DB #cf
-        DB #00
-        DB #ce
-        DB #00
-        DB #cd
-        DB #00
-        DB #cc
-        DB #00
-        DB #cb
-        DB #00
-        DB #ca
-        DB #00
-        DB #c9
-        DB #00
-        DB #c8
-        DB #00
-        DB #c7
-        DB #00
-        DB #c7
-        DB #00
-        DB #c6
-        DB #00
-        DB #c5
-        DB #00
-        DB #c4
-        DB #00
-        DB #c3
-        DB #00
-        DB #c2
-        DB #00
-        DB #c2
-        DB #00
-        DB #c1
-        DB #00
-        DB #c0
-        DB #00
-        DB #bf
-        DB #00
-        DB #be
-        DB #00
-        DB #be
-        DB #00
-        DB #bd
-        DB #00
-        DB #bc
-        DB #00
-        DB #bb
-        DB #00
-        DB #bb
-        DB #00
-        DB #ba
-        DB #00
-        DB #b9
-        DB #00
-        DB #b8
-        DB #00
-        DB #b8
-        DB #00
-        DB #b7
-        DB #00
-        DB #b6
-        DB #00
-        DB #b5
-        DB #00
-        DB #b5
-        DB #00
-; Keep the sixth 2 KiB page fully populated so ROM 7 remains the next page.
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
         NOP
         NOP
         NOP
