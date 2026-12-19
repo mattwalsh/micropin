@@ -1,30 +1,31 @@
 ; Host/Pico/8085 round-trip proof using no writable data-bus path.
 ;
 ; Host transaction at the Pico-served aperture:
-;   $1000 sequence (published last)
-;   $1001 Pico acknowledgement of the last complete response frame
-;   $1002 payload length, capped here at 64
-;   $1003... payload
+;   $3f00 sequence (published last)
+;   $3f01 Pico acknowledgement of the last complete response frame
+;   $3f02 payload length, capped here at 64
+;   $3f03... payload
 ;   immediately following payload: CRC-8 over sequence, length, and payload,
 ;   followed by its inverse
 ;
 ; Response frame uses address strobes:
-;   read $10e0 to start
-;   transmit sequence, length (8), Port-0 events, RST 5.5-latched Port-1
+;   read $3fe0 to start
+;   transmit sequence, length (9), Port-0 events, RST 5.5-latched Port-1
 ;   reflex events, cabinet Port 4, per-frame rollover events, and four packed
-;   playfield-contact bytes at
+;   playfield-contact bytes, followed by the packed rotary-key positions, at
 ;   $23e0-$23ff, and CRC-8 as paired high/low-nibble reads from
-;   $10c0+nibble and $10d0+nibble
-;   read $10e1 to finish and acknowledge the host sequence
+;   $3fc0+nibble and $3fd0+nibble
+;   read $3fe1 to finish and acknowledge the host sequence
 
-; The mailbox occupies the otherwise-unused third 2 KB ROM window. The
-; program occupies ROM1 and the start of ROM2 ($0000-$0fff), leaving the third
-; 2 KB window at $1000-$17ff free for Pico-served state and address-strobe
-; writes. This preserves CE4 for the WS2812B output build.
-HOST_SEQUENCE EQU #1000
-CPU_ACK EQU #1001
-HOST_LENGTH EQU #1002
-HOST_PAYLOAD EQU #1003
+; Reserve only the last 256 bytes of ROM7, leaving ROM3, the ROM7 prefix,
+; and the WS2812 data pin alone. The host's USB protocol is unchanged.
+APERTURE_HI EQU #3f
+HOST_SEQUENCE EQU #3f00
+CPU_ACK EQU HOST_SEQUENCE+#01
+HOST_LENGTH EQU HOST_SEQUENCE+#02
+HOST_PAYLOAD EQU HOST_SEQUENCE+#03
+RESPONSE_START EQU HOST_SEQUENCE+#e0
+RESPONSE_END EQU HOST_SEQUENCE+#e1
 
 ; Diagnostic shadows placed at locations used as ordinary state by the original
 ; ROM ($2191 CONTROL_FLAGS and $2192 GAME_STATE2). Real-hardware tests show that
@@ -67,6 +68,9 @@ FLIPPER_PWM_MASK EQU #22a7
 ; REFLEX_EVENT_LATCH by REFLEX_SWITCH_ISR.
 SENSITIVE_SWITCH_SHADOW EQU #22a8
 SENSITIVE_SWITCH_COUNT EQU #0d
+; Port 3 rotary position in the high nibble, Port 2 rotary position in the low.
+; This matches the original game's packed PRICE_1/2/3 representation.
+LOCAL_ROTARY_POSITIONS EQU #22b5
 SWITCH_DMA_SOURCE EQU #23e0
 SWITCH_CHANGE_DISPLAY EQU #23d3
 MAX_PAYLOAD EQU #40
@@ -276,7 +280,7 @@ READ_INITIAL_HOST_SEQUENCE:
         JMP POLL_HOST
 
 POLL_HOST:
-; Do not hammer the physical CE4 aperture at the maximum 8085 bus rate while
+; Do not hammer the physical ROM7 aperture at the maximum 8085 bus rate while
 ; idle. The Pico must also satisfy timing-critical instruction fetches from the
 ; four ROM chip selects. About 128 short loop iterations gives roughly a 1 ms
 ; mailbox cadence at 1.5 MHz, still far faster than the USB host round trip.
@@ -295,6 +299,11 @@ CABINET_SAMPLE_WINDOW:
         DCR A
         JNZ CABINET_SAMPLE_WINDOW
         DI
+; Decode the rotary-key positions even when no USB host is connected, so the
+; next response already contains a current value. Do not manifest this
+; diagnostic in any display; the host owns all display bytes.
+        CALL READ_ROTARY_POSITIONS
+        STA LOCAL_ROTARY_POSITIONS
         LDA HOST_SEQUENCE
         MOV B,A
         LDA HOST_SEQUENCE
@@ -339,6 +348,10 @@ COPY_PAYLOAD:
         INX D
         DCR B
         JNZ COPY_PAYLOAD
+; HOST_PAYLOAD is immutable after the Pico publishes HOST_SEQUENCE.  Permit
+; real-time switch work only at a byte boundary, after its private copy is
+; complete; LOCAL_PAYLOAD is not shared with either ISR.
+        CALL APERTURE_INTERRUPT_WINDOW
 
 VALIDATE_HOST_TRANSACTION:
 ; Validate the host's CRC before accepting its sequence. If an aperture read
@@ -359,6 +372,9 @@ CRC_HOST_PAYLOAD:
         INX H
         DCR B
         JNZ CRC_HOST_PAYLOAD
+; The CRC is now private state in D/LOCAL_CRC; admit a pending switch before
+; comparing it with the still-published mailbox trailer.
+        CALL APERTURE_INTERRUPT_WINDOW
 
 COMPARE_HOST_CRC:
         MOV A,D
@@ -423,6 +439,9 @@ VERIFY_HOST_PAYLOAD:
         INX D
         DCR B
         JNZ VERIFY_HOST_PAYLOAD
+; The byte-for-byte stability pass is also complete.  An ISR cannot alter
+; LOCAL_PAYLOAD, so this is another safe preemption point.
+        CALL APERTURE_INTERRUPT_WINDOW
 VERIFY_HOST_CRC_AGAIN:
         LXI H,HOST_PAYLOAD
         LDA LOCAL_LENGTH
@@ -457,6 +476,7 @@ VERIFY_HOST_CRC_AGAIN:
         CPI #59
         JNZ MANIFEST_FULL_GAME_FRAME
         CALL MANIFEST_AY_COMMANDS
+        CALL APERTURE_INTERRUPT_WINDOW
         JMP CAPTURE_HOST_RESPONSE
 
 MANIFEST_FULL_GAME_FRAME:
@@ -464,6 +484,10 @@ MANIFEST_FULL_GAME_FRAME:
         CALL MANIFEST_CONTROL_COMMANDS
         CALL MANIFEST_DISPLAY_COMMANDS
         CALL MANIFEST_AY_COMMANDS
+; All externally visible frame state has now been committed.  Do not allow an
+; ISR between the individual manifest routines, but let one run before the
+; short atomic response snapshot below.
+        CALL APERTURE_INTERRUPT_WINDOW
         JMP CAPTURE_HOST_RESPONSE
 
 CAPTURE_HOST_RESPONSE:
@@ -485,6 +509,10 @@ CAPTURE_HOST_RESPONSE:
 ; latches below; the separate packed-contact trailer follows below.
         IN #04
         STA LOCAL_SWITCH_4
+; Decode both pricing rotaries after preserving Port 4's raw cabinet levels.
+; The packed byte is protocol-only; the host remains the sole display owner.
+        CALL READ_ROTARY_POSITIONS
+        STA LOCAL_ROTARY_POSITIONS
         XRA A
         STA LOCAL_SWITCH_5
 ; The motherboard's 32-byte scan image stores one meaningful state bit ($10)
@@ -527,18 +555,23 @@ PACK_SWITCH_BIT:
         MOV C,A
 
 TRANSMIT_RESPONSE:
-        LDA #10e0
+        LDA RESPONSE_START
         MVI D,#00
         MOV A,C
         CALL SEND_BYTE
-; Compact response: sequence plus 4 event bytes and 4 packed switch bytes,
+; Compact response: sequence plus 4 event bytes, 4 packed switch bytes, and
+; one packed rotary-position byte,
 ; without payload echo. The Python host expands the packed contacts back to
 ; its established 32-entry DMA image.
-        MVI A,#08
+        MVI A,#09
         NOP
         NOP
         NOP
         CALL SEND_BYTE
+; A response byte is complete only after SEND_BYTE has emitted both address
+; nibbles.  The Pico's transmitter may safely remain open across this bounded
+; pause; never open an interrupt window inside SEND_RAW_BYTE itself.
+        CALL APERTURE_INTERRUPT_WINDOW
 
         JMP SEND_SWITCH_SNAPSHOT
         ORA A
@@ -557,10 +590,12 @@ SEND_SWITCH_SNAPSHOT:
         CALL SEND_BYTE
         LDA LOCAL_SWITCH_1
         CALL SEND_BYTE
+        CALL APERTURE_INTERRUPT_WINDOW
         LDA LOCAL_SWITCH_4
         CALL SEND_BYTE
         LDA LOCAL_SWITCH_5
         CALL SEND_BYTE
+        CALL APERTURE_INTERRUPT_WINDOW
         MVI B,#04
         LXI H,LOCAL_SWITCH_DMA
 SEND_SWITCH_DMA:
@@ -569,12 +604,65 @@ SEND_SWITCH_DMA:
         INX H
         DCR B
         JNZ SEND_SWITCH_DMA
+        LDA LOCAL_ROTARY_POSITIONS
+        CALL SEND_BYTE
+        CALL APERTURE_INTERRUPT_WINDOW
 
 FINISH_RESPONSE:
         MOV A,D
         CALL SEND_RAW_BYTE
-        LDA #10e1
+        LDA RESPONSE_END
         JMP POLL_HOST
+
+; Return the two ten-position pricing rotaries in the same packed-BCD form
+; used by the original ROM: Port 3 in the high nibble, Port 2 in the low.
+; Each 0-7 input is active low and one-hot. Port 4 extends the first key with
+; bits 0/1 and the second with bits 2/3 for positions 8/9 respectively.
+READ_ROTARY_POSITIONS:
+        PUSH B
+        PUSH H
+        IN #02
+        CMA
+        MOV L,A
+        IN #04
+        CMA
+        ANI #03
+        MOV H,A
+        MVI B,#0f
+DECODE_ROTARY_LOW:
+        DAD H
+        JC DECODE_ROTARY_HIGH_INPUT
+        DCR B
+        JNZ DECODE_ROTARY_LOW
+
+DECODE_ROTARY_HIGH_INPUT:
+        IN #03
+        CMA
+        MOV L,A
+        IN #04
+        CMA
+        ANI #0c
+        RAR
+        RAR
+        MOV H,A
+        MVI C,#0f
+DECODE_ROTARY_HIGH:
+        DAD H
+        JC PACK_ROTARY_POSITIONS
+        DCR C
+        JNZ DECODE_ROTARY_HIGH
+
+PACK_ROTARY_POSITIONS:
+        MOV A,C
+        RLC
+        RLC
+        RLC
+        RLC
+        ANI #f0
+        ORA B
+        POP H
+        POP B
+        RET
 
 ; Retained temporarily for comparison, but unreachable in the echo-only test.
 WAIT_FOR_NEXT_OR_RETRY:
@@ -605,6 +693,22 @@ RESPONSE_INTERRUPT_WINDOW:
         DCR E
         JNZ WAIT_FOR_NEXT_SEQUENCE
         JMP TRANSMIT_RESPONSE
+
+; Open the same approximately 150 us switch-admission window used while
+; polling an idle mailbox, but preserve the caller's accumulator and flags.
+; The RST handlers preserve BC/DE/HL as well and return with interrupts
+; disabled, so a transaction resumes at this explicit byte-level checkpoint
+; without nested ISR work or partially emitted aperture nibbles.
+APERTURE_INTERRUPT_WINDOW:
+        PUSH PSW
+        EI
+        MVI A,#10
+APERTURE_INTERRUPT_DELAY:
+        DCR A
+        JNZ APERTURE_INTERRUPT_DELAY
+        DI
+        POP PSW
+        RET
 
 ; RST 6.5 uses the same priority/acknowledge shape as the reflex handler, but
 ; reads Port 0 and acknowledges the selected source through output port $0d.
@@ -1126,7 +1230,7 @@ SEND_RAW_BYTE:
         RRC
         ORI #c0
         MOV L,A
-        MVI H,#10
+        MVI H,APERTURE_HI
         MOV A,M
         POP PSW
         POP H
@@ -1135,7 +1239,7 @@ SEND_RAW_BYTE:
         ANI #0f
         ORI #d0
         MOV L,A
-        MVI H,#10
+        MVI H,APERTURE_HI
         MOV A,M
         POP H
         RET
