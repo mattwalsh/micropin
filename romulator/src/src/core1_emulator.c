@@ -28,13 +28,22 @@ volatile bool emu_aperture_enabled = false;
 #define APERTURE_PAYLOAD_OFFSET 3u
 #define APERTURE_MAX_PAYLOAD (APERTURE_INPUT_SIZE - APERTURE_PAYLOAD_OFFSET - 2u)
 #define STROBE_FRAME_MAX (APERTURE_MAX_PAYLOAD + 3u)
+#ifdef APERTURE_ON_ROM7_TAIL
+#define STROBE_LAST_OFFSET 0x0edu
+static uint32_t s_boot_select_count;
+uint32_t core1_emulator_boot_select_count(void) { return s_boot_select_count; }
+#else
 #define STROBE_LAST_OFFSET 0x0e1u
+#endif
 #define PAGE_COUNT 8u
 
 // The normal aperture uses the fifth decoded window ($2800). The compact
 // aperture-roundtrip program fits in ROM1, so the LED build instead uses the
 // unused third window ($1000), freeing CE4/GP26 for WS2812 output.
-#ifdef APERTURE_ON_CE2
+#if defined(APERTURE_ON_ROM7_TAIL)
+#define APERTURE_CHIP_INDEX 6
+#define APERTURE_PAGE_OFFSET 0x700u
+#elif defined(APERTURE_ON_CE2)
 #define APERTURE_CHIP_INDEX 2
 #else
 #define APERTURE_CHIP_INDEX 4
@@ -85,6 +94,10 @@ static volatile uint32_t s_cpu_trap_count;
 // Offset 1 of each bank mirrors the CPU's acknowledge byte.
 static volatile uint8_t __scratch_x("aperture_mailbox")
     s_mailbox[2][APERTURE_INPUT_SIZE];
+#ifdef APERTURE_ON_ROM7_TAIL
+static const volatile uint8_t *volatile __scratch_x("aperture_tail_base")
+    s_tail_mailbox = s_mailbox[0];
+#endif
 static volatile page_entry_t __scratch_x("core1_page_table") s_pages[PAGE_COUNT];
 static volatile uint8_t s_aperture_active_bank;
 static volatile uint8_t s_cpu_ack;
@@ -224,9 +237,14 @@ static void table_update(unsigned chip)
 {
     const unsigned page = chip < 4u ? chip : chip + 1u;
     const bool mailbox = emu_aperture_enabled && chip == APERTURE_CHIP_INDEX;
+#ifdef APERTURE_ON_ROM7_TAIL
+    const uint8_t *base = emu_rom_image[chip][emu_active_buffer[chip] & 1u];
+    const uint32_t limit = mailbox ? APERTURE_PAGE_OFFSET : IMAGE_SIZE_BYTES;
+#else
     const uint8_t *base = mailbox ? (const uint8_t *)s_mailbox[s_aperture_active_bank]
                                   : emu_rom_image[chip][emu_active_buffer[chip] & 1u];
     const uint32_t limit = mailbox ? APERTURE_INPUT_SIZE : IMAGE_SIZE_BYTES;
+#endif
     if (s_pages[page].limit != limit) {
         s_pages[page].limit = 0;
         __compiler_memory_barrier();
@@ -253,6 +271,21 @@ void core1_emulator_task(void)
         uint16_t offset = s_strobe_event_ring[s_strobe_event_tail];
         __compiler_memory_barrier();
         s_strobe_event_tail = (uint8_t)(s_strobe_event_tail + 1u);
+
+#ifdef APERTURE_ON_ROM7_TAIL
+        // Count complete boot signatures; core0's main loop owns switching.
+        static unsigned boot_step;
+        static const uint16_t signature[] = {0xe2, 0xe7, 0xed};
+        if (offset == signature[boot_step]) {
+            if (++boot_step == 3) {
+                s_boot_select_count++;
+                boot_step = 0;
+            }
+            continue;
+        }
+        boot_step = offset == signature[0] ? 1u : 0u;
+        if (offset > 0xe1u) continue;
+#endif
 
         uint16_t event;
         if (offset == STROBE_FRAME_START) {
@@ -400,7 +433,11 @@ bool core1_emulator_publish_aperture(const uint8_t *payload, size_t length, uint
     // selecting its bank for core1 and the target CPU.
     __mem_fence_release();
     s_aperture_active_bank = next_bank;
+#ifdef APERTURE_ON_ROM7_TAIL
+    s_tail_mailbox = s_mailbox[next_bank];
+#else
     s_pages[APERTURE_PAGE].base = (const uint8_t *)s_mailbox[next_bank];
+#endif
     if (sequence) *sequence = next;
     return true;
 }

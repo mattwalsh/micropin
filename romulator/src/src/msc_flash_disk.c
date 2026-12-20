@@ -204,18 +204,42 @@ static bool supported_geometry(const uint8_t *boot)
            get16(boot + 22) == 1;
 }
 
-static const char *stage_roms(void)
+#define SET_NAME_SIZE 48u
+#define SET_FLASH_OFFSET (FLASH_METADATA_OFFSET + FLASH_SECTOR_SIZE)
+typedef struct { char name[SET_NAME_SIZE]; uint16_t cluster; } rom_set_t;
+static rom_set_t s_sets[ROOT_ENTRIES + 1];
+static unsigned s_set_count;
+static char s_active[SET_NAME_SIZE];
+
+static unsigned fold(unsigned c)
+{
+    return c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c;
+}
+
+static int name_compare(const char *a, const char *b)
+{
+    while (*a && fold((uint8_t)*a) == fold((uint8_t)*b)) { a++; b++; }
+    return (int)fold((uint8_t)*a) - (int)fold((uint8_t)*b);
+}
+
+static const char *stage_directory(uint16_t first)
 {
     if (!s_storage_ok || !flush_cache()) return "flash";
     const uint8_t *disk = flash_at(DISK_FLASH_OFFSET);
     if (!supported_geometry(disk)) return "filesystem";
     const uint8_t *fat = disk + FAT1_LBA * SECTOR_SIZE;
-    const uint8_t *root = disk + ROOT_LBA * SECTOR_SIZE;
     uint16_t clusters[NUM_CHIPS] = {0};
+    uint16_t current = first;
 
-    for (unsigned i = 0; i < ROOT_ENTRIES; i++) {
-        const uint8_t *entry = root + i * 32u;
-        if (entry[0] == 0) break;
+    for (unsigned hops = 0; ; hops++) {
+        if (hops > LAST_CLUSTER || (first && (current < 2 || current > LAST_CLUSTER)))
+            return "directory";
+        const uint8_t *dir = disk + (first ? cluster_address(current) : ROOT_LBA * SECTOR_SIZE);
+        const unsigned entries = first ? IMAGE_SIZE_BYTES / 32u : ROOT_ENTRIES;
+        bool end = false;
+        for (unsigned i = 0; i < entries; i++) {
+        const uint8_t *entry = dir + i * 32u;
+        if (entry[0] == 0) { end = true; break; }
         if (entry[0] == 0xe5 || (entry[11] & 0x18)) continue;
         for (unsigned chip = 0; chip < NUM_CHIPS; chip++) {
             if (memcmp(entry, s_file_names[chip], 11) != 0) continue;
@@ -226,6 +250,10 @@ static const char *stage_roms(void)
             clusters[chip] = cluster;
             break;
         }
+        }
+        if (end || !first) break;
+        current = fat_get(fat, current);
+        if (current >= 0xff8) break;
     }
     for (unsigned chip = 0; chip < NUM_CHIPS; chip++) {
         if (!clusters[chip]) {
@@ -241,6 +269,99 @@ static const char *stage_roms(void)
     return NULL;
 }
 
+static void scan_sets(void)
+{
+    s_set_count = 0;
+    if (!s_storage_ok || !flush_cache()) return;
+    const uint8_t *disk = flash_at(DISK_FLASH_OFFSET);
+    if (!supported_geometry(disk)) return;
+    if (!stage_directory(0)) s_sets[s_set_count++] = (rom_set_t){ "root", 0 };
+    const unsigned first_folder = s_set_count;
+    const uint8_t *root = disk + ROOT_LBA * SECTOR_SIZE;
+    char long_name[SET_NAME_SIZE] = {0};
+    unsigned next = 0, checksum = 0;
+    bool valid = false;
+    static const uint8_t offsets[] = {1,3,5,7,9,14,16,18,20,22,24,28,30};
+    for (unsigned i = 0; i < ROOT_ENTRIES; i++) {
+        const uint8_t *e = root + i * 32;
+        if (!e[0]) break;
+        if (e[0] != 0xe5 && e[11] == 0x0f) {
+            unsigned ordinal = e[0] & 0x1f;
+            if (e[0] & 0x40) {
+                memset(long_name, 0, sizeof long_name);
+                valid = ordinal >= 1 && ordinal <= 4;
+                next = ordinal;
+                checksum = e[13];
+            }
+            if (!valid || !next || ordinal != next || e[13] != checksum) {
+                valid = false;
+                continue;
+            }
+            next--;
+            for (unsigned j = 0; j < sizeof offsets; j++) {
+                unsigned ch = get16(e + offsets[j]);
+                unsigned pos = (ordinal - 1) * 13 + j;
+                if (!ch || ch == 0xffff) continue;
+                if (pos >= sizeof long_name - 1 || ch < 32 || ch > 126) valid = false;
+                else long_name[pos] = (char)ch;
+            }
+            continue;
+        }
+        if (e[0] != 0xe5 && e[0] != '.' && (e[11] & 0x18) == 0x10) {
+            rom_set_t set = {.cluster = get16(e + 26)};
+            unsigned sum = 0;
+            for (unsigned j = 0; j < 11; j++) sum = (((sum & 1) << 7) + (sum >> 1) + e[j]) & 255;
+            if (valid && !next && sum == checksum && long_name[0])
+                memcpy(set.name, long_name, sizeof set.name);
+            else {
+                unsigned n = 0;
+                for (unsigned j = 0; j < 8 && e[j] != ' '; j++) set.name[n++] = e[j];
+                if (e[8] != ' ') {
+                    set.name[n++] = '.';
+                    for (unsigned j = 8; j < 11 && e[j] != ' '; j++) set.name[n++] = e[j];
+                }
+            }
+            if (set.name[0] != '.' && name_compare(set.name, "root") &&
+                set.cluster >= 2 && set.cluster <= LAST_CLUSTER && !stage_directory(set.cluster)) {
+                unsigned pos = s_set_count++;
+                while (pos > first_folder && name_compare(s_sets[pos-1].name, set.name) > 0) {
+                    s_sets[pos] = s_sets[pos-1]; pos--;
+                }
+                s_sets[pos] = set;
+            }
+        }
+        valid = false;
+    }
+}
+
+static int find_set(const char *name)
+{
+    for (unsigned i = 0; i < s_set_count; i++)
+        if (!name_compare(name, s_sets[i].name)) return (int)i;
+    return -1;
+}
+
+static const char *stage_roms(void)
+{
+    scan_sets();
+    int index = find_set(s_active);
+    if (index < 0) return s_active[0] ? "active-set-missing" : "no-active-set";
+    return stage_directory(s_sets[index].cluster);
+}
+
+static void remember_set(void)
+{
+    const uint8_t *old = flash_at(SET_FLASH_OFFSET);
+    if (!memcmp(old, "MPSET1", 6) && !memcmp(old + 8, s_active, sizeof s_active)) return;
+    memset(s_metadata_page, 0xff, sizeof s_metadata_page);
+    memcpy(s_metadata_page, "MPSET1", 6);
+    memcpy(s_metadata_page + 8, s_active, sizeof s_active);
+    uint32_t ints = save_and_disable_interrupts();
+    flash_range_erase(SET_FLASH_OFFSET, FLASH_SECTOR_SIZE);
+    flash_range_program(SET_FLASH_OFFSET, s_metadata_page, sizeof s_metadata_page);
+    restore_interrupts(ints);
+}
+
 void msc_disk_init(void)
 {
 #ifdef APERTURE_ON_ROM7_TAIL
@@ -251,7 +372,14 @@ void msc_disk_init(void)
     s_storage_ok = (uintptr_t)&__flash_binary_end <= (uintptr_t)XIP_BASE + DISK_FLASH_OFFSET;
     if (s_storage_ok && erased(flash_at(DISK_FLASH_OFFSET), FLASH_SECTOR_SIZE))
         s_storage_ok = initialize_disk();
-    s_ready = stage_roms() == NULL;
+    scan_sets();
+    const uint8_t *saved = flash_at(SET_FLASH_OFFSET);
+    int index = -1;
+    if (!memcmp(saved, "MPSET1", 6) && memchr(saved + 8, 0, SET_NAME_SIZE))
+        index = find_set((const char *)saved + 8);
+    if (index < 0 && s_set_count) index = 0;
+    s_ready = index >= 0 && !stage_directory(s_sets[index].cluster);
+    if (s_ready) memcpy(s_active, s_sets[index].name, sizeof s_active);
     for (unsigned chip = 0; chip < NUM_CHIPS; chip++) {
         emu_active_buffer[chip] = 0;
         if (s_ready) memcpy(emu_rom_image[chip][0], s_staging[chip], IMAGE_SIZE_BYTES);
@@ -262,10 +390,8 @@ void msc_disk_init(void)
 bool msc_disk_rom_ready(void) { return s_ready; }
 bool msc_disk_flush(void) { return s_storage_ok && flush_cache(); }
 
-const char *msc_disk_reload(void)
+static void activate_staged(void)
 {
-    const char *error = stage_roms();
-    if (error) return error;
     // Prepare all inactive banks while core1 still serves the old set.
     unsigned next[NUM_CHIPS];
     for (unsigned chip = 0; chip < NUM_CHIPS; chip++) {
@@ -277,8 +403,35 @@ const char *msc_disk_reload(void)
     for (unsigned chip = 0; chip < NUM_CHIPS; chip++) core1_emulator_publish(chip, next[chip]);
     s_ready = true;
     reset_control_release();
+}
+
+const char *msc_disk_reload(void)
+{
+    if (!s_ready) return msc_disk_select(NULL);
+    const char *error = stage_roms();
+    if (!error) activate_staged();
+    return error;
+}
+
+const char *msc_disk_select(const char *name)
+{
+    scan_sets();
+    if (!s_set_count) return "no-valid-sets";
+    int active = find_set(s_active);
+    int index = name ? find_set(name) : (active + 1) % (int)s_set_count;
+    if (index < 0) return "unknown-set";
+    if (!name && index == active) return "no-alternate-set";
+    const char *error = stage_directory(s_sets[index].cluster);
+    if (error) return error;
+    memcpy(s_active, s_sets[index].name, sizeof s_active);
+    activate_staged();
+    remember_set();
     return NULL;
 }
+
+const char *msc_disk_active_set(void) { return s_active[0] ? s_active : NULL; }
+unsigned msc_disk_scan_sets(void) { scan_sets(); return s_set_count; }
+const char *msc_disk_set_name(unsigned i) { return i < s_set_count ? s_sets[i].name : NULL; }
 
 const char *msc_disk_verify(bool *match, unsigned *different)
 {

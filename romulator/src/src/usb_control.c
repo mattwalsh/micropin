@@ -1,6 +1,7 @@
 #include "usb_control.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "pico/bootrom.h"
@@ -180,6 +181,29 @@ static void process_command(void)
         } else {
             reply("reset ok\r\n");
         }
+    } else if (!strcmp(s_command, "sets")) {
+        char response[32];
+        snprintf(response, sizeof response, "sets %u\r\n", msc_disk_scan_sets());
+        reply(response);
+    } else if (!strncmp(s_command, "set ", 4)) {
+        char *end;
+        unsigned long index = strtoul(s_command + 4, &end, 10);
+        const char *name = end != s_command + 4 && !*end && index < 65
+                         ? msc_disk_set_name((unsigned)index) : NULL;
+        char response[64];
+        snprintf(response, sizeof response, "set %s\r\n", name ? name : "(none)");
+        reply(response);
+    } else if (!strcmp(s_command, "active")) {
+        const char *name = msc_disk_active_set();
+        char response[64];
+        snprintf(response, sizeof response, "active %s\r\n", name ? name : "(none)");
+        reply(response);
+    } else if (!strcmp(s_command, "next") || !strncmp(s_command, "select ", 7)) {
+        const char *error = msc_disk_select(s_command[0] == 'n' ? NULL : s_command + 7);
+        char response[64];
+        snprintf(response, sizeof response, "%s %s\r\n", error ? "error" : "active",
+                 error ? error : msc_disk_active_set());
+        reply(response);
     } else if (strcmp(s_command, "verify") == 0) {
         bool match;
         unsigned different;
@@ -236,6 +260,13 @@ static void process_command(void)
         reply_aperture_state();
     } else if (strcmp(s_command, "stats") == 0) {
         reply_strobe_stats();
+#ifdef APERTURE_ON_ROM7_TAIL
+    } else if (!strcmp(s_command, "bootswitch")) {
+        char response[48];
+        snprintf(response, sizeof response, "bootswitch %lu\r\n",
+                 (unsigned long)core1_emulator_boot_select_count());
+        reply(response);
+#endif
     } else if (strcmp(s_command, "bootcount") == 0) {
         reply_cpu_start_count();
     } else if (strcmp(s_command, "diag") == 0) {

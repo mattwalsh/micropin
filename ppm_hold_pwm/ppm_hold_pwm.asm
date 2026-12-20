@@ -161,10 +161,13 @@ j004a:  DCX H ;o004f
 o004f:  JNZ j004a
         DCR D
 o0053:  JNZ j0047
-        IN PRICE_89_CAB
-        ANI #20
-o005a:  JZ j0069
+        JMP BOOT_ROM_SELECTOR
+        NOP
+        NOP
+        NOP
+        NOP
 ; hard reset routine
+BOOT_FULL_RESET:
         LXI H, #2000
 j0060:  SUB A ;o0066
         MOV M,A
@@ -4193,3 +4196,25 @@ ADD_PULL_IN_MASK:
         NOP
         MOV H,B
         SUB D
+
+; End of motherboard ROMs. The linear build image skips the 2 KiB
+; address gap; the ROM splitter does not ship those bytes.
+        ORG #2000
+        DS #0800
+
+; Enter after the stock boot delay, before SP is set. No stack use.
+; Right ($20) keeps its original RAM-clear behavior and wins if both held.
+; Left ($40) sends one diagnostic signature, then boots without waiting.
+BOOT_ROM_SELECTOR:
+        IN PRICE_89_CAB
+        MOV B,A
+        ANI #20
+        JNZ BOOT_FULL_RESET
+        MOV A,B
+        ANI #40
+        JZ j0069
+        LDA #3fe2
+        LDA #3fe7
+        LDA #3fed
+        JMP j0069
+        ORG #3000

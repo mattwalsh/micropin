@@ -7,6 +7,10 @@
 #include "pins.h"
 #include "flash_layout.h"
 
+#ifdef APERTURE_ON_ROM7_TAIL
+uint32_t core1_emulator_boot_select_count(void);
+#endif
+
 // Double-buffered RAM image per chip: core0 stages a freshly-flashed image
 // into the *inactive* buffer, then calls core1_emulator_publish(), which
 // records the buffer index (always 0 or 1) in emu_active_buffer[chip] and

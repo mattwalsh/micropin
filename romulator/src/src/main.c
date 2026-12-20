@@ -94,9 +94,22 @@ int main(void)
 #endif
         reset_control_notify_flush_complete();
 
+#ifdef APERTURE_ON_ROM7_TAIL
+    uint32_t boot_switch_seen = 0;
+    absolute_time_t boot_switch_ready = get_absolute_time();
+#endif
     while (true) {
         tud_task();
         core1_emulator_task();
+#ifdef APERTURE_ON_ROM7_TAIL
+        const uint32_t detected = core1_emulator_boot_select_count();
+        if (detected != boot_switch_seen) {
+            // Never queue signatures from the newly selected ROM's boot.
+            boot_switch_seen = detected;
+            if (time_reached(boot_switch_ready) && !msc_disk_select(NULL))
+                boot_switch_ready = make_timeout_time_ms(5000);
+        }
+#endif
         usb_control_task();
 #ifdef WS2812_ON_CE4
         ws2812_frame_task();

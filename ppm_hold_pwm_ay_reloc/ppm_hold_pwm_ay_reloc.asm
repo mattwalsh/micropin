@@ -204,10 +204,13 @@ j004a:  DCX H ;o004f
 o004f:  JNZ j004a
         DCR D
 o0053:  JNZ j0047
-        IN PRICE_89_CAB
-        ANI #20
-o005a:  JZ j0069
+        JMP BOOT_RESET_SELECTOR
+        NOP
+        NOP
+        NOP
+        NOP
 ; hard reset routine
+        ; Stock full RAM clear.
 HARD_RESET:
         LXI H, #2000
 j0060:  SUB A ;o0066
@@ -328,7 +331,7 @@ o0156:  JNZ jo0168
 o015c:  JNZ jo0168
         LXI H, GAME_OVER_MUSIC
 o0162:  CALL PLAY_SOUND
-o0165:  JMP j01bf
+o0165:  JMP BOOT_NORMAL_FINISH
 jo0168: CALL CLEAR_GAME_DISPLAY_STATE ;o0148,o0156,o015c
         MVI A, #d0
         STA GAME_STATE2
@@ -8172,102 +8175,59 @@ AY_STYLE_TABLE:
         NOP
         NOP
         NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
-        NOP
+; Cold-boot hook: no stack until the original reset entry initializes SP.
+BOOT_SAVED_SCORE_END EQU HIGH_SCORE_START+#10
+BOOT_CLEANED_RAM EQU #22ff
+BOOT_RESET_SELECTOR:
+        IN PRICE_89_CAB
+        MOV B,A
+        ANI #20
+        JNZ HARD_RESET
+        MOV A,B
+        ANI #40
+        JZ BOOT_CLEAR_WORK_RAM
+        LDA #3fe2
+        LDA #3fe7
+        LDA #3fed
+BOOT_CLEAR_WORK_RAM:
+        LXI H,#2000
+        LXI D,HIGH_SCORE_START
+BOOT_CLEAR_BEFORE_SCORES:
+        MVI M,#00
+        INX H
+        MOV A,L
+        CMP E
+        JNZ BOOT_CLEAR_BEFORE_SCORES
+        MOV A,H
+        CMP D
+        JNZ BOOT_CLEAR_BEFORE_SCORES
+        LXI H,BOOT_SAVED_SCORE_END
+BOOT_CLEAR_AFTER_SCORES:
+        MVI M,#00
+        INX H
+        MOV A,H
+        CPI #24
+        JNZ BOOT_CLEAR_AFTER_SCORES
+        MVI A,#71
+        STA $219f
+        MVI A,#3c
+        STA $221f
+        MVI A,#04
+        STA $2222
+        MVI A,#64
+        STA $224a
+        MVI A,#01
+        STA BOOT_CLEANED_RAM
+        JMP j0069
+
+BOOT_NORMAL_FINISH:
+        LDA BOOT_CLEANED_RAM
+        ORA A
+        JZ j01bf
+        XRA A
+        STA BOOT_CLEANED_RAM
+        JMP jo0168
+        ORG #2ff5
 ROLLOVER_1_HANDLER:
         MVI C, #00
         MVI B, #02

@@ -141,6 +141,14 @@ RESET_WITNESS_DELAY:
         JNZ RESET_WITNESS_DELAY
         MVI A,#ff
         OUT #01
+; Genuine RESET only, with coils off and interrupts disabled. Do not touch
+; C: it carries the retained reset count through the full RAM clear.
+        IN #04
+        ANI #40
+        JZ START
+        LDA #3fe2
+        LDA #3fe7
+        LDA #3fed
         JMP START
 
 TRAP_ENTRY:

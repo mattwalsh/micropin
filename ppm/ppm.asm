@@ -160,10 +160,13 @@ j004a:  DCX H ;o004f
 o004f:  JNZ j004a
         DCR D
 o0053:  JNZ j0047
-        IN PRICE_89_CAB
-        ANI #20
-o005a:  JZ j0069
+        JMP BOOT_ROM_SELECTOR
+        NOP
+        NOP
+        NOP
+        NOP
 ; hard reset routine
+BOOT_FULL_RESET:
         LXI H, #2000
 j0060:  SUB A ;o0066
         MOV M,A
@@ -267,21 +270,20 @@ o0132:  JNZ j012d
         DI
 o0140:  CALL jc137d
 j0143:  IN PRICE_89_CAB ;o00f8,o0300
-        MOV B,A
         ANI #20
-o0148:  JNZ jo0168
+o0147:  JNZ jo0168
         LDA GAME_STATE2
         ANI #df
         STA GAME_STATE2
-        MOV A,B
-        ANI #10
-o0156:  JNZ TEST_ROUTINE_1
-        MOV A,B
-        ANI #40
-o015c:  JNZ TEST_ROUTINE_2
-        LXI H, GAME_OVER_MUSIC
-o0162:  CALL PLAY_SOUND
-o0165:  JMP j01bf
+        IN PRICE_TENS_07_PORT
+        CPI #fe
+o0156:  JNZ BOOT_NORMAL_TUNE
+        IN PRICE_CENTS_07_PORT
+        CPI #fb
+o015d:  JZ TEST_ROUTINE_1
+        CPI #f7
+o0162:  JZ TEST_ROUTINE_2
+o0165:  JMP BOOT_NORMAL_TUNE
 jo0168: CALL c17a8 ;o0148,o02c5
         MVI A, #d0
         STA GAME_STATE2
@@ -4180,3 +4182,68 @@ o1fe6:  CALL COPY_FROM_HL_TO_DE
         NOP
         MOV H,B
         SUB D
+
+; End of motherboard ROMs; skip the CPU address gap before ROM5.
+        ORG #2000
+        DS #0800
+
+; Before SP initialization: use jumps, not calls. Right wins if both held.
+SAVED_SCORE_END EQU HIGH_SCORE_START+#10 ; four four-byte records
+BOOT_CLEANED_RAM EQU #22ff ; one-shot marker after the score-preserving clear
+BOOT_ROM_SELECTOR:
+        IN PRICE_89_CAB
+        MOV B,A
+        ANI #20
+        JNZ BOOT_FULL_RESET
+        MOV A,B
+        ANI #40
+        JZ BOOT_CLEAR_WORK_RAM
+        LDA #3fe2
+        LDA #3fe7
+        LDA #3fed
+BOOT_CLEAR_WORK_RAM:
+        ; Clear both sides of the score table, including display copies,
+        ; old switch calibration, stack, and score-reset counters.
+        LXI H,#2000
+        LXI D,HIGH_SCORE_START
+BOOT_CLEAR_BEFORE_SCORES:
+        MVI M,#00
+        INX H
+        MOV A,L
+        CMP E
+        JNZ BOOT_CLEAR_BEFORE_SCORES
+        MOV A,H
+        CMP D
+        JNZ BOOT_CLEAR_BEFORE_SCORES
+        LXI H,SAVED_SCORE_END
+BOOT_CLEAR_AFTER_SCORES:
+        MVI M,#00
+        INX H
+        MOV A,H
+        CPI #24
+        JNZ BOOT_CLEAR_AFTER_SCORES
+        ; Restore the factory initial values for the counters we cleared.
+        MVI A,#71
+        STA $219f
+        MVI A,#3c
+        STA $221f
+        MVI A,#04
+        STA $2222
+        MVI A,#64
+        STA $224a
+        MVI A,#01
+        STA BOOT_CLEANED_RAM
+        JMP j0069
+
+BOOT_NORMAL_TUNE:
+        LXI H, GAME_OVER_MUSIC
+        CALL PLAY_SOUND
+        LDA BOOT_CLEANED_RAM
+        ORA A
+        JZ j01bf
+        XRA A
+        STA BOOT_CLEANED_RAM
+        ; Reuse factory display/game-over initialization without reseeding
+        ; the saved score table.
+        JMP jo0168
+        ORG #3000

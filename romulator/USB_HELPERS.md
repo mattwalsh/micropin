@@ -5,8 +5,6 @@ helpers and game must not share the CDC serial interface concurrently.
 
 ```sh
 ./romulator-reset
-./romulator-mode rom
-./romulator-mode aperture
 ./romulator-mount
 ./romulator-eject
 ./romulator-reload                       # romulator/build/pico_eprom_emulator.uf2
@@ -32,7 +30,5 @@ Firmware reload validates the source file before entering BOOTSEL, waits for
 `RPI-RP2`, and copies the already-built UF2. Build firmware on the Mac; the Pi
 does not need the Pico compiler toolchain.
 
-`romulator-mode` selects and persists the ROMulator personality in Pico flash.
-`rom` exposes the regular image at `$2800-$2fff`; `aperture` reserves that
-page for the mailbox. Switching mode automatically resets the target CPU, so
-use ROM images assembled for the selected personality.
+On ROM7-tail firmware, the aperture is always enabled. Use `sets`, `select`,
+and `next` in `usb_helpers.py` to manage ROM sets.

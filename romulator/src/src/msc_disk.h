@@ -35,6 +35,10 @@ bool msc_disk_flush(void);
 // Return NULL on success, or the filename/error token on validation failure.
 const char *msc_disk_reload(void);
 const char *msc_disk_verify(bool *match, unsigned *different);
+const char *msc_disk_select(const char *name); // NULL selects next
+const char *msc_disk_active_set(void);
+unsigned msc_disk_scan_sets(void);
+const char *msc_disk_set_name(unsigned index);
 #endif
 
 #endif // MSC_DISK_H

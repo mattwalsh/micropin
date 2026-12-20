@@ -5,14 +5,6 @@ include(pico_sdk_import.cmake)
 
 project(pico_eprom_emulator C CXX ASM)
 
-option(APERTURE_ONLY "Build CDC-only firmware with CE4 permanently in aperture mode" OFF)
-option(WS2812_ON_CE4 "Use ROM5 /CE (GP26) as the WS2812B data pin" OFF)
-option(APERTURE_ON_CE2 "Serve the aperture from ROM3 /CE2 (GP21) instead of CE4" OFF)
-option(APERTURE_ON_ROM7_TAIL "Serve the aperture at the end of ROM7 ($3F00)" OFF)
-option(ROMULATOR_FLASH_DISK "Use the experimental persistent USB volume" OFF)
-set(ROMULATOR_SYS_CLOCK_KHZ 0 CACHE STRING
-    "Optional RP2040 system-clock override for ROM timing diagnostics (0 = default)")
-
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_CXX_STANDARD 17)
 
@@ -21,19 +13,11 @@ set(PICO_BOARD pico CACHE STRING "Board type")
 
 pico_sdk_init()
 
-set(ROMULATOR_DISK_SOURCE src/msc_disk.c)
-if(ROMULATOR_FLASH_DISK)
-    if(APERTURE_ONLY)
-        message(FATAL_ERROR "The flash disk requires USB mass storage")
-    endif()
-    set(ROMULATOR_DISK_SOURCE src/msc_flash_disk.c)
-endif()
-
 add_executable(pico_eprom_emulator
     src/main.c
     src/core1_emulator.c
     src/reset_control.c
-    ${ROMULATOR_DISK_SOURCE}
+    src/msc_flash_disk.c
     src/usb_control.c
     src/usb_descriptors.c
     src/ws2812_frame.c
@@ -51,39 +35,11 @@ target_include_directories(pico_eprom_emulator PRIVATE
 # every time we commit a new ROM image to flash.
 target_compile_definitions(pico_eprom_emulator PRIVATE
     PICO_FLASH_ASSUME_CORE1_SAFE=1
+    ROMULATOR_FLASH_DISK=1
+    APERTURE_ON_ROM7_TAIL=1
+    WS2812_ON_CE4=1
 )
-if(ROMULATOR_FLASH_DISK)
-    target_compile_definitions(pico_eprom_emulator PRIVATE ROMULATOR_FLASH_DISK=1)
-endif()
-
-if(APERTURE_ONLY)
-    target_compile_definitions(pico_eprom_emulator PRIVATE APERTURE_ONLY=1)
-    pico_set_program_name(pico_eprom_emulator "micropin_aperture")
-else()
-    pico_set_program_name(pico_eprom_emulator "pico_eprom_emulator")
-endif()
-
-if(WS2812_ON_CE4)
-    # GP26 is the only ROMulator GPIO brought to the socket/header that can
-    # be repurposed without touching A0..A10, D0..D7, or reset. This build
-    # intentionally makes ROM5 / CE4 unavailable.
-    target_compile_definitions(pico_eprom_emulator PRIVATE WS2812_ON_CE4=1)
-endif()
-
-if(APERTURE_ON_CE2)
-    target_compile_definitions(pico_eprom_emulator PRIVATE APERTURE_ON_CE2=1)
-endif()
-if(APERTURE_ON_ROM7_TAIL)
-    if(APERTURE_ON_CE2 OR NOT ROMULATOR_FLASH_DISK)
-        message(FATAL_ERROR "ROM7-tail aperture requires the flash disk and excludes CE2")
-    endif()
-    target_compile_definitions(pico_eprom_emulator PRIVATE APERTURE_ON_ROM7_TAIL=1)
-endif()
-
-if(ROMULATOR_SYS_CLOCK_KHZ)
-    target_compile_definitions(pico_eprom_emulator PRIVATE
-        ROMULATOR_SYS_CLOCK_KHZ=${ROMULATOR_SYS_CLOCK_KHZ})
-endif()
+pico_set_program_name(pico_eprom_emulator "pico_eprom_emulator")
 
 target_link_libraries(pico_eprom_emulator PRIVATE
     pico_stdlib

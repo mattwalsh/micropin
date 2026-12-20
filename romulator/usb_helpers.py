@@ -166,17 +166,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "action",
-        choices=("reset", "mount", "eject", "reload", "mode", "info", "status", "verify"),
+        choices=("reset", "mount", "eject", "reload", "info", "status", "verify", "sets", "select", "next", "bootswitch"),
     )
-    parser.add_argument("value", nargs="?", help="firmware path (reload) or rom/aperture (mode)")
+    parser.add_argument("value", nargs="?", help="firmware path (reload) or ROM set name (select)")
     parser.add_argument("--device", help="explicit CDC serial device")
     parser.add_argument("--timeout", type=float, default=15, help="volume discovery timeout")
     parser.add_argument("--wait", action="store_true", help="wait for the reset acknowledgement")
     args = parser.parse_args()
-    if args.value and not (args.action.startswith("reload") or args.action == "mode"):
-        parser.error("an argument is only valid for reload or mode actions")
-    if args.action == "mode" and args.value not in {"rom", "aperture"}:
-        parser.error("mode requires either 'rom' or 'aperture'")
+    if args.value and args.action not in {"reload", "select"}:
+        parser.error("an argument is only valid for reload or select")
+    if args.action == "select" and not args.value:
+        parser.error("select requires a set name")
     device = serial_device(args.device)
     if args.action == "info":
         print(f"serial: {device}")
@@ -198,12 +198,26 @@ def main():
             print(result)
             return 0 if result == "reset ok" else 1
         send(device, "reset")
+    elif args.action == "bootswitch":
+        print(query(device, "bootswitch"))
+    elif args.action == "sets":
+        print(query(device, "active"))
+        count = query(device, "sets")
+        if not count.startswith("sets "):
+            raise RuntimeError(count)
+        for i in range(int(count[5:])):
+            print(query(device, f"set {i}"))
+    elif args.action in {"select", "next"}:
+        result = query(device, f"select {args.value}" if args.value else "next")
+        print(result)
+        return 0 if result.startswith("active ") else 1
     elif args.action == "verify":
+        active = query(device, "active")
+        if active.startswith("active "):
+            print(active)
         result = query(device, "verify")
         print(result)
         return 0 if result == "verify match" else 1
-    elif args.action == "mode":
-        send(device, f"setmode {args.value}")
     else:
         build = "build"
         source = Path(args.value) if args.value else ROOT / "romulator" / build / "pico_eprom_emulator.uf2"
